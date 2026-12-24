@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://raw.githubusercontent.com; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Maroju family tree</title>
+<meta name="claude:search" content="The Maroju family tree: nine generations descended from Somanna of Regulavalasa, with each person's story, sayings, memories and links. Family members can add people and details in English or Telugu, trace one line back to the founder, and print the tree, fan or register on any paper size.">
+<meta name="description" content="The Maroju family tree, descended from Somanna of Regulavalasa.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400..800;1,400..800&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&family=Noto+Serif+Telugu:wght@400..700&display=swap">
+<link rel="stylesheet" href="styles.css">
+<style id="theme-vars">
+:root{--serif:Alegreya,'Noto Serif Telugu',Georgia,serif;--sans:'Alegreya Sans','Noto Serif Telugu',system-ui,sans-serif;--ground:oklch(0.885 0.092 87);--sheet:oklch(0.985 0.010 92);--field:oklch(0.995 0.006 92);--ink:oklch(0.25 0.03 60);--muted:oklch(0.42 0.04 64);--faint:oklch(0.56 0.05 70);--line:oklch(0.30 0.035 60);--rule:oklch(0.30 0.035 60 / 0.18);--accent:oklch(0.54 0.20 29);--accent-text:oklch(0.47 0.18 28);--wash:oklch(0.84 0.10 84);--band:oklch(0.47 0.18 28);--on-band:oklch(0.985 0.010 92)}
+@media (prefers-color-scheme: dark){:root:not([data-theme=light]){--ground:oklch(0.215 0.022 70);--sheet:oklch(0.255 0.022 70);--field:oklch(0.19 0.02 70);--ink:oklch(0.93 0.04 88);--muted:oklch(0.77 0.05 85);--faint:oklch(0.62 0.045 80);--line:oklch(0.86 0.085 88);--rule:oklch(0.86 0.085 88 / 0.16);--accent:oklch(0.70 0.17 36);--accent-text:oklch(0.76 0.15 38);--wash:oklch(0.29 0.03 75);--band:oklch(0.70 0.17 36);--on-band:oklch(0.215 0.022 70)}}
+</style>
+</head>
+<body>
+<header class="top" id="top">
+  <h1 class="title"><span class="t-main">Maroju family tree</span> <span class="t-alt" lang="te">మారోజు వంశ వృక్షం</span></h1>
+  <div class="find" role="search">
+    <label class="search" for="q">
+      <span class="visually-hidden">Find someone</span>
+      <input id="q" type="search" placeholder="Find someone" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+    </label>
+    <ul id="results" class="results" role="listbox" aria-label="People" hidden></ul>
+  </div>
+  <nav class="viewsw seg" aria-label="How to show the family">
+    <button type="button" data-view="tree" aria-pressed="true">Tree</button>
+    <button type="button" data-view="fan" aria-pressed="false">Fan</button>
+    <button type="button" data-view="list" aria-pressed="false"><span class="long">Register</span><span class="short">List</span></button>
+  </nav>
+  <div class="tools">
+    <button type="button" class="btn quiet" id="b-trace" data-icon="trace" title="Show one person's line back to the founder"><span>Trace a line</span></button>
+    <button type="button" class="btn quiet" id="b-print" data-icon="print" title="Print, or download a PDF"><span>Print</span></button>
+    <button type="button" class="icon-btn" id="b-settings" data-icon="sliders" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Settings"></button>
+  </div>
+</header>
+<div class="tracebar" id="tracebar" role="region" aria-label="Tracing one line" hidden></div>
+<p class="notice" id="notice" role="status" hidden></p>
+<main class="work" id="work">
+  <div class="host" id="host"></div>
+  <div class="zoom" id="zoom" role="group" aria-label="Zoom">
+    <button type="button" class="icon-btn" id="z-out" data-icon="minus" aria-label="Zoom out" title="Zoom out"></button>
+    <button type="button" class="z-pct" id="z-pct" title="Actual size">100%</button>
+    <button type="button" class="icon-btn" id="z-in" data-icon="plus" aria-label="Zoom in" title="Zoom in"></button>
+    <button type="button" class="icon-btn" id="z-fit" data-icon="fit" aria-label="Fit to the screen" title="Fit to the screen"></button>
+  </div>
+  <aside class="panel" id="panel" aria-label="One person" aria-hidden="true" inert></aside>
+  <div class="settings" id="settings" role="dialog" aria-labelledby="set-title" hidden></div>
+</main>
+<div class="below" id="below"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="tip" id="tip" aria-hidden="true" hidden></div>
+<script src="config.js"></script>
+<script src="data.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js" integrity="sha512-vc58qvvBdrDR4etbxMdlTt4GBQk1qjvyORR2nrsPsFPyrs+/u5c3+1Ct6upOgdZoIl7eq6k3a1UPDSNAQi/32A==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="js/util.js"></script>
+<script src="js/model.js"></script>
+<script src="js/store.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/views.js"></script>
+<script src="js/panel.js"></script>
+<script src="js/print.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
