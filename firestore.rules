@@ -41,7 +41,8 @@ rules_version = '2';
 //   - order: number | null (optional, -1000000..1000000)
 //   - parent, spouseOf, otherParent: string | null (optional, <= 128 chars)
 //   - photo: string | null (optional, photo reference ID or URL, <= 500 chars)
-//   - born, died, origin: map | null (optional, <= 5 keys)
+//   - born, died: map | null (optional, <= 5 keys; optional `date` must match YYYY, YYYY-MM, or YYYY-MM-DD)
+//   - origin: map | null (optional, <= 5 keys)
 //   - accomplishments, quotes, anecdotes, links: list<map> | null (optional, <= 200 items)
 //
 // Collection: history
@@ -94,11 +95,6 @@ service cloud.firestore {
     // Normalized lowercase email of the signed-in user
     function userEmail() {
       return request.auth.token.email.lower();
-    }
-
-    // Bootstrap owner email (hardcoded so the owner can never be locked out)
-    function isBootstrapOwner() {
-      return isVerifiedUser() && userEmail() == "ssmaroju@gmail.com";
     }
 
     // Admin check: bootstrap owner OR listed in /editors/{email} with role == "admin"
@@ -163,6 +159,17 @@ service cloud.firestore {
       return !(field in data) || isValidLangText(data[field], maxLen);
     }
 
+    // Canonical date string (YYYY, YYYY-MM, or YYYY-MM-DD) or null
+    function isValidCanonicalDate(val) {
+      return val == null
+        || (
+          val is string
+          && val.size() >= 4
+          && val.size() <= 10
+          && val.matches("^\\d{4}(-\\d{2}(-\\d{2})?)?$")
+        );
+    }
+
     // Life event / origin map (born, died, origin): absent, null, or bounded map
     function isValidLifeMapField(data, field) {
       return !(field in data)
@@ -170,7 +177,7 @@ service cloud.firestore {
         || (
           data[field] is map
           && data[field].keys().size() <= 5
-          && (!("date" in data[field]) || isValidLangText(data[field].date, 200))
+          && (!("date" in data[field]) || (field != "origin" && isValidCanonicalDate(data[field].date)))
           && (!("place" in data[field]) || isValidLangText(data[field].place, 300))
           && (!("family" in data[field]) || isValidLangText(data[field].family, 300))
         );

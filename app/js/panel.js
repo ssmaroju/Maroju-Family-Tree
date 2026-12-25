@@ -78,7 +78,7 @@ function texts(v) {
 }
 const para = (v, cls = "p-text") => texts(v).map(([l, t]) => h("p", { class: cls + (l !== U.primary ? " alt" : ""), lang: l, text: t }));
 const section = (title, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h("section", { class: "p-sec" }, h("h3", { text: title }), k) : null; };
-const place = o => o ? [U.anyT(o.date) || o.date, U.Tf(o.place, A.lang())].filter(Boolean).join(", ") : "";
+const place = o => o ? [U.fmtDate(U.anyT(o.date) || o.date), U.Tf(o.place, A.lang())].filter(Boolean).join(", ") : "";
 
 /* ── one person's page ─────────────────────────────────────────────────── */
 function view(p) {
@@ -348,8 +348,12 @@ function editor(p) {
     form.append(fsO);
   }
   const fs2 = fieldset("Life");
-  fs2.append(h("div", { class: "pair" }, pfield("Born", "born.date", { placeholder: "1931, or 12 March 1931, or about 1890" }), tfield("Where", "born.place")));
-  fs2.append(h("div", { class: "pair" }, pfield("Died", "died.date", { placeholder: "Leave empty if living" }), tfield("Where", "died.place")));
+  fs2.append(h("div", { class: "pair" },
+    dateField("Born", "born.date", d, { placeholder: "YYYY-MM-DD or YYYY", hint: "YYYY-MM-DD, YYYY-MM, or YYYY" }),
+    tfield("Where", "born.place")));
+  fs2.append(h("div", { class: "pair" },
+    dateField("Died", "died.date", d, { placeholder: "Leave empty if living", hint: "Leave empty if living" }),
+    tfield("Where", "died.place")));
   form.append(fs2);
 
   const fs3 = fieldset("Work and accomplishments");
@@ -424,6 +428,79 @@ function field(label, id, value, onInput, o = {}) {
   input.value = value || "";
   input.addEventListener("input", () => onInput(input.value));
   return h("label", { class: "f", for: id }, h("span", { class: "f-label", text: label }), input, o.hint ? h("span", { class: "hint", text: o.hint }) : null);
+}
+function dateField(label, path, d, o = {}) {
+  const id = `f-${path}`;
+  const startRaw = getPath(d, path) || "";
+  const startParsed = U.parseDate(startRaw);
+  const initial = startParsed.ok && !startParsed.empty ? startParsed.value : startRaw;
+  if (initial && initial !== startRaw) setPath(d, path, initial);
+  const input = h("input", { id, type: "text", placeholder: o.placeholder || "YYYY-MM-DD or YYYY", autocomplete: "off", spellcheck: "false" });
+  input.value = initial;
+  const picker = h("input", { type: "date", class: "date-native", max: U.todayISO(), tabindex: "-1", "aria-label": `${label}: choose from calendar` });
+  if (/^\d{4}-\d{2}-\d{2}$/.test(initial)) picker.value = initial;
+  const note = h("span", { class: "hint" });
+  const updateNote = (raw, showError) => {
+    const r = U.parseDate(raw);
+    if (r.empty) {
+      input.classList.remove("date-invalid");
+      note.className = "hint";
+      note.textContent = o.hint || "";
+      picker.value = "";
+      return r;
+    }
+    if (r.ok) {
+      input.classList.remove("date-invalid");
+      note.className = "hint date-ok";
+      note.textContent = r.value === r.label ? `Year ${r.label}` : `${r.label} (${r.value})`;
+      picker.value = /^\d{4}-\d{2}-\d{2}$/.test(r.value) ? r.value : "";
+      return r;
+    }
+    if (showError) {
+      input.classList.add("date-invalid");
+      note.className = "hint date-err";
+      note.textContent = r.error;
+    } else {
+      input.classList.remove("date-invalid");
+      note.className = "hint";
+      note.textContent = o.hint || "YYYY-MM-DD, YYYY-MM, or YYYY";
+    }
+    return r;
+  };
+  updateNote(initial, !!initial);
+  input.addEventListener("input", e => {
+    const deleting = e && e.inputType && e.inputType.startsWith("delete");
+    const formatted = U.autoDateInput(input.value, deleting);
+    if (formatted !== input.value) input.value = formatted;
+    setPath(d, path, input.value.trim() ? input.value.trim() : undefined);
+    updateNote(input.value, false);
+  });
+  input.addEventListener("blur", () => {
+    const r = updateNote(input.value, true);
+    if (r.ok && !r.empty) {
+      input.value = r.value;
+      setPath(d, path, r.value);
+      updateNote(r.value, true);
+    }
+  });
+  picker.addEventListener("change", () => {
+    if (!picker.value) return;
+    input.value = picker.value;
+    setPath(d, path, picker.value);
+    updateNote(picker.value, true);
+  });
+  const pickBtn = h("button", {
+    type: "button", class: "date-btn", title: "Pick from calendar", "aria-label": `${label}: pick from calendar`,
+    onclick: e => {
+      e.preventDefault();
+      if (typeof picker.showPicker === "function") { try { picker.showPicker(); return; } catch (ex) {} }
+      picker.focus(); picker.click();
+    }
+  }, U.icon("calendar"), picker);
+  return h("div", { class: "f" },
+    h("label", { class: "f-label", for: id, text: label }),
+    h("div", { class: "date-wrap" }, input, pickBtn),
+    note);
 }
 function selectField(label, id, options, value, onChange) {
   const s = h("select", { id }, options.map(([v, t]) => h("option", { value: v, text: t, selected: v === value })));
@@ -544,6 +621,28 @@ async function save(force, nextKind) {
   const kind = cur.kind, model = A.model;
   const rec = tidy(cur.draft);
   if (!U.hasT(rec.given) && !U.hasT(rec.name)) { say("A name is needed: at least the given name."); const f = body.querySelector("#f-given"); if (f) f.focus(); return; }
+  const bParsed = U.parseDate(rec.born && rec.born.date);
+  if (!bParsed.ok) {
+    say(`Born: ${bParsed.error}`);
+    const f = body.querySelector('[id="f-born.date"]');
+    if (f) { f.classList.add("date-invalid"); f.focus(); }
+    return;
+  }
+  if (!bParsed.empty) { rec.born.date = bParsed.value; setPath(cur.draft, "born.date", bParsed.value); }
+  const dParsed = U.parseDate(rec.died && rec.died.date);
+  if (!dParsed.ok) {
+    say(`Died: ${dParsed.error}`);
+    const f = body.querySelector('[id="f-died.date"]');
+    if (f) { f.classList.add("date-invalid"); f.focus(); }
+    return;
+  }
+  if (!dParsed.empty) { rec.died.date = dParsed.value; setPath(cur.draft, "died.date", dParsed.value); }
+  if (!bParsed.empty && !dParsed.empty && bParsed.min > dParsed.max) {
+    say("Died date cannot be earlier than Born date.");
+    const f = body.querySelector('[id="f-died.date"]');
+    if (f) { f.classList.add("date-invalid"); f.focus(); }
+    return;
+  }
   for (const l of rec.links || []) if (!U.safeUrl(l.url)) { say(`“${l.url}” is not a web address that can open from here. It should start with https://`); return; }
   (rec.links || []).forEach(l => { l.url = U.safeUrl(l.url); });
   if (kind === "edit" && cur.warn && !force) { say("Someone else saved this person while you were editing."); return; }

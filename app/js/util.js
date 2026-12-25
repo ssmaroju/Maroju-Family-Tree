@@ -56,6 +56,86 @@ U.norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").t
 U.year = v => { const m = /(\d{3,4})/.exec(String(v || "")); return m ? m[1] : ""; };
 U.fmtDay = iso => { const t = new Date(iso); return isNaN(t) ? "" : t.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }); };
 U.todayLong = () => new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+
+/* ── genealogy dates: canonical YYYY-MM-DD, YYYY-MM, or YYYY ─────────── */
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MSHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad2 = n => String(n).padStart(2, "0");
+const pad4 = n => String(n).padStart(4, "0");
+const daysIn = (y, m) => new Date(y, m, 0).getDate();
+const monthNum = w => {
+  const s = String(w || "").toLowerCase().replace(/\.$/, "");
+  if (s.length < 3) return 0;
+  const i = MONTHS.findIndex(m => m.toLowerCase().startsWith(s));
+  return i >= 0 ? i + 1 : 0;
+};
+U.todayISO = () => {
+  const t = new Date();
+  return `${pad4(t.getFullYear())}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
+};
+U.parseDate = raw => {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return { ok: true, empty: true, value: undefined, label: "", min: "", max: "" };
+  const today = U.todayISO(), maxY = +today.slice(0, 4), minY = 1400;
+  const checkYear = y => y < minY ? `Enter a 4-digit year from ${minY} onwards.` : y > maxY ? "Date cannot be in the future." : "";
+  const full = (y, m, d) => {
+    const ye = checkYear(y); if (ye) return { ok: false, error: ye };
+    if (m < 1 || m > 12) return { ok: false, error: "Month must be between 01 and 12." };
+    const maxD = daysIn(y, m);
+    if (d < 1 || d > maxD) return { ok: false, error: `${MONTHS[m - 1]} ${y} only has ${maxD} days.` };
+    const iso = `${pad4(y)}-${pad2(m)}-${pad2(d)}`;
+    if (iso > today) return { ok: false, error: "Date cannot be in the future." };
+    return { ok: true, value: iso, label: `${d} ${MSHORT[m - 1]} ${y}`, min: iso, max: iso };
+  };
+  const ym = (y, m) => {
+    const ye = checkYear(y); if (ye) return { ok: false, error: ye };
+    if (m < 1 || m > 12) return { ok: false, error: "Month must be between 01 and 12." };
+    const iso = `${pad4(y)}-${pad2(m)}`;
+    if (iso > today.slice(0, 7)) return { ok: false, error: "Date cannot be in the future." };
+    return { ok: true, value: iso, label: `${MONTHS[m - 1]} ${y}`, min: `${iso}-01`, max: `${iso}-${pad2(daysIn(y, m))}` };
+  };
+  let m;
+  if (/^\d{4}$/.test(s)) {
+    const y = +s, ye = checkYear(y);
+    return ye ? { ok: false, error: ye } : { ok: true, value: pad4(y), label: String(y), min: `${pad4(y)}-01-01`, max: `${pad4(y)}-12-31` };
+  }
+  if ((m = /^(\d{4})[-/.](\d{1,2})$/.exec(s))) return ym(+m[1], +m[2]);
+  if ((m = /^([A-Za-z]{3,9})\.?[\s,./-]+(\d{4})$/.exec(s))) { const mo = monthNum(m[1]); return mo ? ym(+m[2], mo) : { ok: false, error: "Check the month spelling." }; }
+  if ((m = /^(\d{4})[\s,./-]+([A-Za-z]{3,9})\.?$/.exec(s))) { const mo = monthNum(m[2]); return mo ? ym(+m[1], mo) : { ok: false, error: "Check the month spelling." }; }
+  if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s))) return full(+m[1], +m[2], +m[3]);
+  if ((m = /^(\d{4})(\d{2})(\d{2})$/.exec(s)) && +m[1] >= minY && +m[1] <= maxY + 50) return full(+m[1], +m[2], +m[3]);
+  if ((m = /^(\d{1,2})(?:st|nd|rd|th)?[\s,./-]+([A-Za-z]{3,9})\.?[\s,./-]+(\d{4})$/i.exec(s))) { const mo = monthNum(m[2]); return mo ? full(+m[3], mo, +m[1]) : { ok: false, error: "Check the month spelling." }; }
+  if ((m = /^([A-Za-z]{3,9})\.?[\s,./-]+(\d{1,2})(?:st|nd|rd|th)?[\s,./-]+(\d{4})$/i.exec(s))) { const mo = monthNum(m[1]); return mo ? full(+m[3], mo, +m[2]) : { ok: false, error: "Check the month spelling." }; }
+  if ((m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(s)) || (m = /^(\d{2})(\d{2})(\d{4})$/.exec(s))) {
+    const a = +m[1], b = +m[2], y = +m[3];
+    if (a > 12 && b >= 1 && b <= 12) return full(y, b, a);
+    if (b > 12 && a >= 1 && a <= 12) return full(y, a, b);
+    if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
+      const usFirst = /^en-US/i.test((typeof navigator !== "undefined" && navigator.language) || "en-US");
+      return usFirst ? full(y, a, b) : full(y, b, a);
+    }
+    return { ok: false, error: "Check the month (01–12) and day." };
+  }
+  return { ok: false, error: "Use YYYY-MM-DD (e.g. 1988-05-14), YYYY-MM, or YYYY." };
+};
+U.fmtDate = raw => {
+  const r = U.parseDate(raw);
+  return r.ok && !r.empty ? r.label : String(raw == null ? "" : raw);
+};
+U.autoDateInput = (raw, deleting) => {
+  let s = String(raw || "").replace(/[^0-9A-Za-z\s,./-]/g, "").slice(0, 24);
+  if (deleting) return s;
+  if (/^\d{5,8}$/.test(s)) {
+    const first4 = +s.slice(0, 4);
+    if (first4 >= 1400 && first4 <= 2099) {
+      return s.length <= 6 ? `${s.slice(0, 4)}-${s.slice(4)}` : `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+    }
+    if (s.length === 8) return `${s.slice(0, 2)}/${s.slice(2, 4)}/${s.slice(4, 8)}`;
+  }
+  let m;
+  if ((m = /^(\d{4}-\d{2})(\d)$/.exec(s))) return `${m[1]}-${m[2]}`;
+  return s;
+};
 U.plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
 U.load = (key, fallback) => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } };
 U.store = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; } };
@@ -172,7 +252,8 @@ const ICONS = {
   photo: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M20.5 16l-5-5-8.5 8"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
-  people: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19c.8-3.3 3-5 5.5-5s4.7 1.7 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.3c2.3.1 4.2 1.6 5 4.7"/>'
+  people: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19c.8-3.3 3-5 5.5-5s4.7 1.7 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.3c2.3.1 4.2 1.6 5 4.7"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9.5h17"/>'
 };
 U.icon = (name, cls) => {
   const e = document.createElementNS(NS, "svg");
