@@ -419,6 +419,20 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 .ed-list .ed-who { min-width: 0; overflow-wrap: anywhere; }
 .ed-list .ed-tag { font-size: 13px; color: var(--muted); margin-left: 6px; }
 .ed-add { display: grid; gap: 6px; margin-top: 8px; }
+.ed-acts { display: inline-flex; gap: 14px; flex: none; }
+/* share panel */
+.sharebox h4 { margin: 14px 0 4px; font: 600 16px/1.25 var(--serif); }
+.sh-which { margin: 2px 0 12px; }
+.sh-link { display: flex; gap: 8px; align-items: stretch; }
+.sh-link input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--ground); color: var(--ink); font: 14.5px/1 var(--sans); }
+.sh-link .btn { flex: none; }
+.sh-link .btn.done { background: var(--seal); color: var(--on-seal); }
+.sh-send { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
+.sh-send a.btn, .sh-done a.btn.quiet { text-decoration: none; color: var(--ink); }
+.sh-line { margin: 0 0 10px; font-size: 15px; line-height: 1.5; }
+.sh-done { margin: 10px 0 4px; padding: 12px 14px; border-radius: 10px; background: var(--wash); font-size: 14.5px; }
+.sh-done p { margin: 0 0 8px; }
+.sh-done a.btn { text-decoration: none; }
 .set-rec label.btn { cursor: pointer; }
 
 /* ── below the tree ──────────────────────────────────────────────────── */

@@ -535,19 +535,150 @@ function drawBelow() {
   box.replaceChildren(about, h("div", { class: "b-pair" }, changes, how), index);
 }
 
-/* ── sharing: the phone's share sheet where there is one, otherwise copy the link ── */
-async function shareApp() {
-  const p = app.state.sel && app.model.get(app.state.sel);
+/* ── sharing: a panel with the link, ways to send it, and who has access ── */
+let shareWhole = false, copiedTimer = 0;
+function shareTarget() {
+  const p = !shareWhole && app.state.sel && app.model.get(app.state.sel);
   const base = location.origin + location.pathname.replace(/index\.html$/, "");
-  const url = p ? `${base}#${U.toHash(p.id)}` : base;
+  return { p, url: p ? `${base}#${U.toHash(p.id)}` : base };
+}
+function shareText(p) {
   const title = U.anyT(C.family.title);
-  const text = p ? `${M.name(p, app.lang())} in the ${title}` : `The ${title}: our family's story, generation by generation.`;
-  if (navigator.share) {
-    try { await navigator.share({ title, text, url }); return; }
-    catch (e) { if (e && e.name === "AbortError") return; }
+  return p ? `${M.name(p, U.primary)} in the ${title}` : `The ${title}: our family's story, generation by generation.`;
+}
+function openShare() {
+  closeSettings(false);
+  shareWhole = false;
+  const box = $("#sharebox"); buildShare();
+  box.hidden = false; $("#b-share").setAttribute("aria-expanded", "true");
+  const f = $("#sh-copy"); if (f) f.focus();
+}
+function closeShare(back = true) {
+  const box = $("#sharebox"); if (!box || box.hidden) return;
+  box.hidden = true; $("#b-share").setAttribute("aria-expanded", "false");
+  if (back) $("#b-share").focus();
+}
+async function copyText(text, input) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (e) {
+    /* older browsers: copy from the selected field */
+    if (input) { input.focus(); input.select(); try { if (document.execCommand("copy")) return true; } catch (ex) {} }
+    return false;
   }
-  try { await navigator.clipboard.writeText(url); toast(p ? `Link to ${M.given(p, app.lang())}'s page copied.` : "Link copied. Paste it into a message or email."); }
-  catch (e) { toast(`Copy this link: ${url}`); }
+}
+function buildShare(keepFocus) {
+  const box = $("#sharebox"); if (!box) return;
+  const focused = keepFocus && document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
+  const { p, url } = shareTarget(), text = shareText(p), sel = app.state.sel && app.model.get(app.state.sel);
+  const field = h("input", { type: "text", id: "sh-url", readonly: true, value: url, "aria-label": "Link to share", onfocus: e => e.target.select() });
+  const copyLabel = h("span", { text: "Copy link" });
+  const copyBtn = h("button", { type: "button", class: "btn primary", id: "sh-copy", onclick: async () => {
+    const ok = await copyText(url, field);
+    clearTimeout(copiedTimer);
+    copyLabel.textContent = ok ? "Copied" : "Press Ctrl+C or ⌘C";
+    copyBtn.classList.toggle("done", ok);
+    if (ok) toast("Link copied. Paste it into a message or an email.");
+    copiedTimer = setTimeout(() => { copyLabel.textContent = "Copy link"; copyBtn.classList.remove("done"); }, 2400);
+  } }, U.icon("link"), copyLabel);
+  const which = sel ? h("div", { class: "seg sh-which", role: "radiogroup", "aria-label": "What to share" },
+    [[false, `${M.given(sel, U.primary)}'s page`], [true, "The whole tree"]].map(([whole, label]) =>
+      h("button", { type: "button", role: "radio", id: `sh-w-${whole ? "all" : "one"}`, "aria-checked": String(shareWhole === whole), text: label,
+        onclick: () => { shareWhole = whole; buildShare(true); } }))) : null;
+  const msg = `${text}\n${url}`;
+  const send = h("div", { class: "sh-send" },
+    h("a", { class: "btn quiet small", href: `https://wa.me/?text=${encodeURIComponent(msg)}`, target: "_blank", rel: "noopener noreferrer" }, h("span", { text: "WhatsApp" })),
+    h("a", { class: "btn quiet small", href: `mailto:?subject=${encodeURIComponent(text)}&body=${encodeURIComponent(msg)}` }, h("span", { text: "Email" })),
+    navigator.share ? h("button", { type: "button", class: "btn quiet small", onclick: async () => {
+      try { await navigator.share({ title: U.anyT(C.family.title), text, url }); } catch (e) { /* closed without sharing */ }
+    } }, U.icon("share"), h("span", { text: "More…" })) : null);
+
+  box.replaceChildren(
+    h("div", { class: "set-top" }, h("h2", { id: "sh-title", text: "Share" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Close sharing", title: "Close", onclick: () => closeShare() }, U.icon("close"))),
+    h("section", { class: "set-sec" },
+      which,
+      h("div", { class: "sh-link" }, field, copyBtn),
+      send),
+    h("section", { class: "set-sec" },
+      h("h3", { text: "Who has access" }),
+      h("p", { class: "sh-line" }, h("strong", { text: "Anyone with the link" }), " can read the tree. They don't need to sign in."),
+      accessBlock()),
+    contributorsBlock());
+  if (focused) { const f = document.getElementById(focused); if (f) f.focus(); }
+}
+function accessBlock() {
+  if (S.backend !== "firebase") return h("p", { class: "hint", text: "This copy is not connected to the shared record, so no one else can edit it." });
+  if (!S.signedIn()) return h("div", {},
+    h("p", { class: "sh-line" }, h("strong", { text: "Family members on the editors list" }), " can sign in to add and correct entries."),
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn quiet small", onclick: () => { closeShare(false); openSignIn(); } }, U.icon("people"), h("span", { text: "Sign in to edit or invite" }))));
+  if (!S.isAdmin) return h("p", { class: "sh-line" }, S.canWrite
+    ? `You can edit as ${S.account.email}. To bring someone else in as an editor, ask the owner to add their email address.`
+    : `You are signed in as ${S.account.email}, which can read but not edit. Ask the owner to add this email address.`);
+  return inviteBlock();
+}
+/* the owner invites editors from here; the app cannot send email itself, so it prepares one */
+let lastInvite = null;
+function inviteMail(email) {
+  const base = location.origin + location.pathname.replace(/index\.html$/, "");
+  const title = U.anyT(C.family.title);
+  const body = `Hello,\n\nI've added you as an editor of the ${title}. Open this link:\n${base}\n\nThen choose Sign in. Use "Sign in with Google" if this is a Gmail address, or "Email me a sign-in link" for any other email. Sign in with this address: ${email}\n\nYou can then add memories, sayings, dates and photos, and correct anything that's wrong. Every change is kept and can be undone.\n`;
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(`You can now edit the ${title}`)}&body=${encodeURIComponent(body)}`;
+}
+function inviteBlock() {
+  const entries = S.editors.slice();
+  if (S.ownerEmail && !entries.some(e => (e.email || e.id) === S.ownerEmail)) entries.unshift({ id: S.ownerEmail, email: S.ownerEmail, role: "admin" });
+  const emailIn = h("input", { type: "email", id: "sh-inv-email", autocomplete: "off", placeholder: "name@example.com, any email works", "aria-label": "Email address to invite" });
+  const noteIn = h("input", { type: "text", id: "sh-inv-note", autocomplete: "off", placeholder: "Who this is (optional)", "aria-label": "Name or note (optional)" });
+  const err = h("p", { class: "err", role: "alert" });
+  const invite = async () => {
+    err.textContent = ""; btn.disabled = true;
+    try { lastInvite = await S.addEditor(emailIn.value, noteIn.value); buildShare(); const m = $("#sh-mail"); if (m) m.focus(); }
+    catch (ex) { err.textContent = S.why(ex); emailIn.focus(); }
+    finally { btn.disabled = false; }
+  };
+  [emailIn, noteIn].forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); invite(); } }));
+  const btn = h("button", { type: "button", class: "btn quiet small", id: "sh-invite", onclick: invite }, U.icon("plus"), h("span", { text: "Invite to edit" }));
+  const done = lastInvite ? h("div", { class: "sh-done", role: "status" },
+    h("p", { text: `${lastInvite} can now edit. Send them the link and how to sign in:` }),
+    h("div", { class: "row" },
+      h("a", { class: "btn primary small", id: "sh-mail", href: inviteMail(lastInvite) }, h("span", { text: "Email the invitation" })),
+      h("button", { type: "button", class: "plink", text: "Done", onclick: () => { lastInvite = null; buildShare(); } }))) : null;
+  const list = h("ul", { class: "ed-list" }, entries.map(e => {
+    const email = e.email || e.id, isOwner = email === S.ownerEmail;
+    return h("li", {},
+      h("span", { class: "ed-who" }, email, e.note ? h("span", { class: "ed-tag", text: `· ${e.note}` }) : null, h("span", { class: "ed-tag", text: isOwner ? "owner" : "can edit" })),
+      !isOwner ? h("span", { class: "ed-acts" },
+        h("a", { class: "plink", href: inviteMail(email), text: "Resend" }),
+        h("button", { type: "button", class: "plink danger", text: "Remove", onclick: async () => {
+          try { await S.removeEditor(email); toast(`${email} can no longer edit.`); } catch (ex) { toast(S.why(ex)); }
+        } })) : null);
+  }));
+  return h("div", { class: "sh-inv" },
+    h("h4", { text: "Invite someone to edit" }),
+    h("p", { class: "hint", text: "Gmail addresses can sign in with Google; any other email gets a one-time sign-in link." }),
+    h("div", { class: "ed-add" }, emailIn, noteIn, err, h("div", { class: "row" }, btn)),
+    done,
+    h("h4", { text: `Editors · ${entries.length}` }),
+    list);
+}
+/* who has been adding to the tree, from the public change history */
+function contributorsBlock() {
+  const by = new Map();
+  for (const e of S.history || []) {
+    const key = e.by || e.byName; if (!key) continue;
+    const name = e.byName || S.names.get(e.by) || "A family member";
+    const cur = by.get(key) || { name, n: 0, last: "" };
+    cur.n++; if (String(e.at) > cur.last) cur.last = String(e.at);
+    by.set(key, cur);
+  }
+  const rows = [...by.values()].sort((a, b) => b.last.localeCompare(a.last)).slice(0, 8);
+  const when = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }); };
+  return h("section", { class: "set-sec" },
+    h("h3", { text: "Who has been adding" }),
+    rows.length ? h("ul", { class: "ed-list" }, rows.map(r => h("li", {},
+      h("span", { class: "ed-who", text: r.name }),
+      h("span", { class: "ed-tag", text: `${U.plural(r.n, "change")} · last ${when(r.last)}` })))) :
+      h("p", { class: "hint", text: "No one has made changes yet." }),
+    h("p", { class: "hint", text: "People who only read the tree don't sign in, so they aren't listed here." }));
 }
 
 /* ── the header ────────────────────────────────────────────────────────── */
@@ -575,7 +706,7 @@ function setupHeader() {
     const q = $("#q"); q.placeholder = "Whose line? Type a name"; q.focus();
   });
   $("#b-print").addEventListener("click", () => PR.open());
-  $("#b-share").addEventListener("click", shareApp);
+  $("#b-share").addEventListener("click", () => $("#sharebox").hidden ? openShare() : closeShare());
   const accBtn = $("#b-account");
   if (accBtn) accBtn.addEventListener("click", () => openSignIn());
   $("#b-settings").addEventListener("click", () => $("#settings").hidden ? openSettings() : closeSettings());
@@ -584,12 +715,14 @@ function setupHeader() {
   $("#z-pct").addEventListener("click", () => app.view.setScale(1));
   $("#z-fit").addEventListener("click", () => app.view.fit());
   document.addEventListener("pointerdown", e => { const box = $("#settings"); if (!box.hidden && !box.contains(e.target) && !e.target.closest("#b-settings, #b-account")) closeSettings(false); });
+  document.addEventListener("pointerdown", e => { const box = $("#sharebox"); if (!box.hidden && !box.contains(e.target) && !e.target.closest("#b-share")) closeShare(false); });
   document.addEventListener("keydown", e => {
     if (e.defaultPrevented || PR.isOpen()) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
     if (e.key === "/" && !typing) { e.preventDefault(); $("#q").focus(); }
     else if (e.key === "Escape") {
-      if (!$("#settings").hidden) closeSettings();
+      if (!$("#sharebox").hidden) closeShare();
+      else if (!$("#settings").hidden) closeSettings();
       else if (typing) return;
       else if (P.isOpen()) select(null);
       else if (app.state.trace) trace(null);
@@ -630,8 +763,8 @@ function onStore(what) {
     if (pendingSelect && app.model.get(pendingSelect)) { const id = pendingSelect; pendingSelect = null; select(id, { from: "save" }); }
     P.afterData(); drawBelowSoon(); PR.refresh();
   }
-  if (what === "mode" || what === "ready" || what === "editors") { document.body.classList.toggle("can-edit", S.editable()); updateAccountButton(); P.refresh(); drawBelowSoon(); if (!$("#settings").hidden) buildSettings(true); }
-  if (what === "history") { P.refresh(); drawBelowSoon(); }
+  if (what === "mode" || what === "ready" || what === "editors") { document.body.classList.toggle("can-edit", S.editable()); updateAccountButton(); P.refresh(); drawBelowSoon(); if (!$("#settings").hidden) buildSettings(true); if (!$("#sharebox").hidden) buildShare(true); }
+  if (what === "history") { P.refresh(); drawBelowSoon(); if (!$("#sharebox").hidden) buildShare(true); }
   if (what === "photo") P.refresh();
   if (what === "signed_in") toast("Signed in.");
   if (what === "email_link") openSignIn();
