@@ -405,7 +405,7 @@ S.why = ex => {
 S.signInError = ex => {
   const code = ex && ex.code;
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "";
-  if (code === "auth/popup-blocked") return "Your browser blocked the sign-in window. Allow pop-ups for this site, or use an emailed sign-in link below.";
+  if (code === "auth/popup-blocked") return "Your browser blocked the sign-in window. Allow pop-ups for this site, or use the emailed sign-in link below.";
   if (ex && /disallowed_useragent/i.test(String(ex.message || ""))) return "Google blocks sign-in inside in-app browsers (such as WhatsApp or Messages). Open this link in Safari or Chrome, or use the emailed sign-in link below.";
   if (code === "auth/unauthorized-domain") return "This domain is not yet listed under Firebase Authentication → Settings → Authorized domains.";
   if (code === "auth/operation-not-allowed") return "Email-link sign-in is not turned on yet in Firebase Authentication. Sign in with Google, or enable Email link under Authentication → Sign-in method.";

@@ -113,8 +113,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 @media (min-width: 720px) and (max-width: 1560px) {
   .top { gap: 12px 16px; }
   .find { flex-basis: 260px; min-width: 200px; }
-  #b-trace, #b-print { padding: 0; width: 44px; }
-  #b-trace span, #b-print span { display: none; }
+  #b-trace, #b-print, #b-share { padding: 0; width: 44px; }
+  #b-trace span, #b-print span, #b-share span { display: none; }
 }
 #b-account.signed-in { color: var(--accent-text); background: color-mix(in oklch, var(--wash) 70%, transparent); }
 #b-account.signed-in.can-write::after {
@@ -549,9 +549,11 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
     padding: 10px max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px));
     gap: 8px 8px;
   }
-  .title { font-size: 27px; gap: 9px; flex: 1 1 100%; margin-right: 0; padding-right: 184px; }
-  .emblem { width: 34px; height: 34px; border-radius: 9px; font-size: 19px; }
-  .emblem[lang=te] { font-size: 16.5px; }
+  /* phones: the seal shares the first row with the tools; the name gets a full line below */
+  .title { font-size: 27px; gap: 8px 9px; flex: 1 1 100%; flex-wrap: wrap; margin-right: 0; padding-right: 0; }
+  .title .t-words { flex: 1 1 100%; }
+  .emblem { width: 40px; height: 40px; border-radius: 10px; font-size: 22px; }
+  .emblem[lang=te] { font-size: 18px; }
   .t-alt { font-size: 16px; }
   .tools { position: absolute; top: 8px; right: max(8px, env(safe-area-inset-right, 0px)); gap: 2px; }
   .tools .btn { padding: 0; width: 42px; min-height: 42px; }

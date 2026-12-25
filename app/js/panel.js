@@ -385,7 +385,7 @@ function editor(p) {
           dateField("Anniversary / wedding date", "married.date", sd, { id: `f-sp-${idx}-married.date`, placeholder: "YYYY-MM-DD or YYYY", hint: "YYYY-MM-DD, YYYY-MM, or YYYY" }),
           stfield("Where married", "married.place")),
         h("div", { class: "f-spouse-more" },
-          h("button", { type: "button", class: "plink", text: `Open full profile editor for ${M.given(s, lang)} →`, onclick: () => jumpToPerson(s.id) })));
+          h("button", { type: "button", class: "plink", text: `Open the full editor for ${M.given(s, lang)} →`, onclick: () => jumpToPerson(s.id) })));
       fsSp.append(spBox);
       form.append(fsSp);
     });
@@ -403,7 +403,7 @@ function editor(p) {
     }
     fsFam.append(h("div", { class: "f-fam" },
       summaryBits.length ? h("p", { class: "f-fam-now", text: summaryBits.join(" · ") }) : null,
-      h("p", { class: "hint", text: dirty() ? "Add or edit a family member next — your changes here will be saved automatically first." : "Add a family member connected to this person:" }),
+      h("p", { class: "hint", text: dirty() ? "Add or edit a family member next. Your changes here are saved first." : "Add a family member connected to this person:" }),
       h("div", { class: "p-add-bar" }, famBtns)));
     form.append(fsFam);
   }
@@ -443,7 +443,7 @@ function editor(p) {
   form.append(fs4);
 
   const fs5 = fieldset("In their words");
-  fs5.append(h("p", { class: "hint", text: "Things they used to say, kind or otherwise. Write a saying in the language it was said; add a translation by switching the language above." }));
+  fs5.append(h("p", { class: "hint", text: "Things they used to say, kind or otherwise. Write a saying in the language it was said in, then add a translation by switching the language above." }));
   fs5.append(repeat("quotes", "Saying", "Add a saying", (item, i) => [
     field("Saying", `f-q-${i}`, U.T(item.text, lang), v => { item.text = U.setT(item.text, lang, v); }, { textarea: 2, lang }),
     h("div", { class: "pair" },
@@ -710,7 +710,7 @@ async function save(force, nextKind, jumpTargetId) {
   }
   if (!dParsed.empty) { rec.died.date = dParsed.value; setPath(cur.draft, "died.date", dParsed.value); }
   if (!bParsed.empty && !dParsed.empty && bParsed.min > dParsed.max) {
-    say("Died date cannot be earlier than Born date.");
+    say("The date of death cannot be earlier than the date of birth.");
     const f = body.querySelector('[id="f-died.date"]');
     if (f) { f.classList.add("date-invalid"); f.focus(); }
     return;
@@ -724,7 +724,7 @@ async function save(force, nextKind, jumpTargetId) {
   }
   if (!mParsed.empty) { rec.married.date = mParsed.value; setPath(cur.draft, "married.date", mParsed.value); }
   if (!bParsed.empty && !mParsed.empty && bParsed.min > mParsed.max) {
-    say("Anniversary / wedding date cannot be earlier than Born date.");
+    say("The wedding date cannot be earlier than the date of birth.");
     const f = body.querySelector('[id="f-married.date"]');
     if (f) { f.classList.add("date-invalid"); f.focus(); }
     return;

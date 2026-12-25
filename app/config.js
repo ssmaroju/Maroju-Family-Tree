@@ -34,7 +34,7 @@ window.TREE_CONFIG = {
   defaults: {
     theme: "heritage",     // a key of `themes` below ("heritage", "neeli", "ledger", "kagitham")
     view: "list",          // list (Register), tree or fan
-    symbol: "te",          // "te" (Telugu మా) or "en" (M) for the family crest & favicon
+    symbol: "en",          // "en" (M) or "te" (Telugu మా) for the family crest and favicon; each viewer can change it in Settings
     lines: "branch",       // a key of `lines` below
     names: "en",           // a language code, or "both"
     spouses: true,         // show husbands and wives beside each person

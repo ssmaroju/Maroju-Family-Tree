@@ -9,11 +9,14 @@ const VIEWS = ["tree", "fan", "list"];
 const SIZES = [[1, "Normal"], [1.15, "Larger"], [1.3, "Largest"]];
 
 function loadSettings() {
-  const s = Object.assign({}, C.defaults, { symbol: "te", mode: "auto" }, U.load(SKEY, {}));
+  const saved = U.load(SKEY, {});
+  /* M is the default symbol; a choice someone made themselves (symbolChosen) is kept */
+  if (!saved.symbolChosen) delete saved.symbol;
+  const s = Object.assign({}, C.defaults, { symbol: "en", mode: "auto" }, saved);
   if (!C.themes[s.theme]) s.theme = C.defaults.theme;
   if (!C.lines[s.lines]) s.lines = "branch";
   if (s.names !== "both" && !U.langs.includes(s.names)) s.names = U.primary;
-  if (!["te", "en"].includes(s.symbol)) s.symbol = C.defaults.symbol || "te";
+  if (!["te", "en"].includes(s.symbol)) s.symbol = C.defaults.symbol || "en";
   if (!["auto", "light", "dark"].includes(s.mode)) s.mode = "auto";
   s.textSize = U.clamp(+s.textSize || 1, 1, 1.3);
   return s;
@@ -343,7 +346,7 @@ function buildSettings(keepFocus) {
     h("section", { class: "set-sec" }, h("h3", { text: "Colours" }), themes, seg("mode", "Light or dark", [["auto", "As the device"], ["light", "Light"], ["dark", "Dark"]], st.mode, v => setSetting("mode", v))),
     h("section", { class: "set-sec" }, h("h3", { text: "Lines" }), lines, h("p", { class: "hint", text: (C.lines[st.lines] || {}).note || "" }), toggleRow("lineColours", "A colour for each family line")),
     h("section", { class: "set-sec" }, h("h3", { text: "Names" }),
-      seg("symbol", "Family symbol & tab icon", [["te", `${symbolGlyph("te")} (Telugu)`], ["en", symbolGlyph("en")]], st.symbol || "te", v => setSetting("symbol", v)),
+      seg("symbol", "Family symbol and tab icon", [["en", `${symbolGlyph("en")} (English)`], ["te", `${symbolGlyph("te")} (Telugu)`]], st.symbol || "en", v => { app.settings.symbolChosen = true; setSetting("symbol", v); }),
       U.langs.length > 1 ? seg("names", "Show names in", langs, st.names, v => setSetting("names", v)) : null,
       toggleRow("spouses", "Husbands and wives beside each person"), toggleRow("lifespans", "Years of birth and death"),
       seg("size", "Text size", SIZES, st.textSize, v => setSetting("textSize", +v))),
@@ -532,6 +535,21 @@ function drawBelow() {
   box.replaceChildren(about, h("div", { class: "b-pair" }, changes, how), index);
 }
 
+/* ── sharing: the phone's share sheet where there is one, otherwise copy the link ── */
+async function shareApp() {
+  const p = app.state.sel && app.model.get(app.state.sel);
+  const base = location.origin + location.pathname.replace(/index\.html$/, "");
+  const url = p ? `${base}#${U.toHash(p.id)}` : base;
+  const title = U.anyT(C.family.title);
+  const text = p ? `${M.name(p, app.lang())} in the ${title}` : `The ${title}: our family's story, generation by generation.`;
+  if (navigator.share) {
+    try { await navigator.share({ title, text, url }); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  try { await navigator.clipboard.writeText(url); toast(p ? `Link to ${M.given(p, app.lang())}'s page copied.` : "Link copied. Paste it into a message or email."); }
+  catch (e) { toast(`Copy this link: ${url}`); }
+}
+
 /* ── the header ────────────────────────────────────────────────────────── */
 function setupHeader() {
   const lang = U.primary;
@@ -541,6 +559,7 @@ function setupHeader() {
   const emb = $("#emblem");
   if (emb) emb.addEventListener("click", () => {
     const next = app.settings.symbol === "en" ? "te" : "en";
+    app.settings.symbolChosen = true;
     setSetting("symbol", next);
   });
   document.title = U.anyT(C.family.title);
@@ -556,6 +575,7 @@ function setupHeader() {
     const q = $("#q"); q.placeholder = "Whose line? Type a name"; q.focus();
   });
   $("#b-print").addEventListener("click", () => PR.open());
+  $("#b-share").addEventListener("click", shareApp);
   const accBtn = $("#b-account");
   if (accBtn) accBtn.addEventListener("click", () => openSignIn());
   $("#b-settings").addEventListener("click", () => $("#settings").hidden ? openSettings() : closeSettings());
