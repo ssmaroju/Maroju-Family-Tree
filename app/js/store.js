@@ -1,226 +1,283 @@
 /* Where changes are kept.
 
-   GitHub (the usual case): the family record is two files in the repository, data/changes.json
-   (what the family has added to data.js, one entry per person) and data/history.json (one line
-   per save). Anyone can read them. A family member who is a collaborator on the repository signs
-   in with a GitHub token, and each save becomes one commit made in their name.
+   Firebase (the usual case): the family record lives in Cloud Firestore — `people` (what the
+   family has added to data.js, one document per person), `history` (one document per save),
+   `photos` (portrait images shrunk to fit neatly inside Firestore on the free plan), and
+   `editors` (the email addresses allowed to edit). Everyone with the link can read the tree
+   and receives live updates; approved family members sign in with Google or an emailed link.
 
-   This browser only: with no repository set in config.js, changes stay in this browser and can
-   be exported as a file.
+   This browser only: with no Firebase config in config.js, changes stay in this browser and
+   can be exported as a file.
 
    claude.ai: opened as a claude.ai artifact, the page uses that artifact's shared record. */
 (() => {
 "use strict";
 const FT = window.FT, U = FT.util, C = window.TREE_CONFIG;
-const LOCAL_KEY = "maroju-tree/v2/local-edits", TOKEN_KEY = "maroju-tree/v2/github-token";
-const G = C.github && C.github.owner && C.github.repo ? Object.assign({ branch: "main", root: "app/", changes: "data/changes.json", history: "data/history.json", photos: "photos/", keepHistory: 400 }, C.github) : null;
+const LOCAL_KEY = "maroju-tree/v2/local-edits", EMAIL_KEY = "maroju-tree/v2/email-for-signin";
+const BLANK_IMG = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const FB = C.firebase && C.firebase.projectId && C.firebase.apiKey ? C.firebase : null;
+
 const S = FT.store = {
   mode: "starting",        // starting, connecting, shared, local, readonly
-  backend: "local",        // github, claude, local
+  backend: "local",        // firebase, claude, local
   overrides: new Map(),    // person id -> saved record
   history: [],             // newest first
+  editors: [],             // admin view of approved editor emails
   me: null, isAdmin: false, canWrite: false, canUpload: false,
-  gh: null,                // the signed-in GitHub account: { login, name }
+  account: null,           // signed-in Firebase user: { uid, email, name, photoURL, emailVerified }
+  awaitingLinkEmail: false,
+  ownerEmail: FB && FB.ownerEmail ? String(FB.ownerEmail).toLowerCase() : "",
   db: null, user: null, assets: null, downloads: null,
   notice: "",
-  names: new Map()
+  names: new Map([["ssmaroju", "ssmaroju"]])
 };
 const subs = new Set();
 S.on = fn => subs.add(fn);
 const emit = what => subs.forEach(fn => { try { fn(what); } catch (e) { console.error(e); } });
 S.inClaude = !!(window.claude && typeof window.claude.use === "function");
-S.backend = S.inClaude ? "claude" : G ? "github" : "local";
-S.repo = G;
+S.backend = S.inClaude ? "claude" : FB ? "firebase" : "local";
+
+const fail = (msg, extra) => Object.assign(new Error(msg), extra);
+const sanitize = o => JSON.parse(JSON.stringify(o));
+const learnNames = list => {
+  for (const e of list) {
+    if (!e) continue;
+    if (e.by && e.byName) S.names.set(e.by, e.byName);
+    if (e.updatedBy && e.updatedByName) S.names.set(e.updatedBy, e.updatedByName);
+  }
+};
 
 S.init = async () => {
-  if (S.backend === "github") return initGitHub();
+  if (S.backend === "firebase") return initFirebase();
   if (S.backend === "claude") return initClaude();
   loadLocal(); S.mode = "local"; S.canWrite = true; S.isAdmin = true; emit("ready");
 };
 
-/* ═══════════════════════ GitHub: the repository is the record ═══════════════════════ */
-const API = "https://api.github.com";
-let token = null, headSha = null, pollTimer = 0, batch = null;
-const enc = p => String(p).split("/").map(encodeURIComponent).join("/");
-const repoUrl = () => `${API}/repos/${enc(G.owner)}/${enc(G.repo)}`;
-const rawUrl = (path, ref) => `https://raw.githubusercontent.com/${enc(G.owner)}/${enc(G.repo)}/${enc(ref || G.branch)}/${enc(path)}`;
-const fail = (msg, extra) => Object.assign(new Error(msg), extra);
-async function call(url, opts = {}) {
-  const headers = { Accept: opts.accept || "application/vnd.github+json" };
-  if (token) headers.Authorization = "Bearer " + token;
-  if (opts.body) headers["Content-Type"] = "application/json";
-  let res;
-  try { res = await fetch(url.startsWith("http") ? url : `${repoUrl()}/${url}`, { method: opts.method || "GET", headers, cache: "no-store", body: opts.body ? JSON.stringify(opts.body) : undefined }); }
-  catch (e) { throw fail("offline", { code: "unavailable" }); }
-  if (!res.ok) {
-    let msg = ""; try { msg = (await res.json()).message || ""; } catch (e) { /* not json */ }
-    const code = res.status === 401 ? "unauthenticated" : res.status === 403 && /rate limit/i.test(msg) ? "rate_limited"
-      : res.status === 403 || res.status === 404 ? "permission_denied" : res.status === 409 || res.status === 422 ? "conflict" : "github";
-    throw fail(msg || "GitHub answered " + res.status, { status: res.status, code });
-  }
-  return res;
-}
-const api = async (url, opts) => { const res = await call(url, opts); return res.status === 204 ? null : opts && opts.raw ? res.text() : res.json(); };
+/* ═══════════════════════ Firebase: Auth + Cloud Firestore ═══════════════════════ */
+let fbApp = null, fbAuth = null, fbDb = null, authMod = null, fsMod = null;
+let editorUnsub = null, editorsListUnsub = null, activeBatch = null, pendingLinkHref = null;
+const photoCache = new Map(), photoPending = new Set();
 
-/* reading: signed in, straight from the repository (fresh); otherwise from GitHub's file server,
-   which may lag a few minutes; failing both, the copy that was deployed with the page */
-async function readFile(path, ref) {
-  if (token) return api(`contents/${enc(G.root + path)}?ref=${encodeURIComponent(ref || G.branch)}`, { accept: "application/vnd.github.raw+json", raw: true });
-  let res;
-  try { res = await fetch(rawUrl(G.root + path, ref), { cache: "no-store" }); } catch (e) { throw fail("offline", { code: "unavailable" }); }
-  if (!res.ok) throw fail("GitHub answered " + res.status, { status: res.status, code: res.status === 404 ? "not_setup" : "github" });
-  return res.text();
+function cleanLinkUrl() {
+  try {
+    const u = new URL(window.location.href);
+    ["apiKey", "oobCode", "mode", "lang", "continueUrl"].forEach(k => u.searchParams.delete(k));
+    const next = u.pathname + (u.searchParams.toString() ? "?" + u.searchParams.toString() : "") + u.hash;
+    window.history.replaceState(null, "", next);
+  } catch (e) { /* keep working even if history is restricted */ }
 }
-async function readBundled(path) {
-  const res = await fetch(path, { cache: "no-cache" });
-  if (!res.ok) throw fail("no copy with the page", { code: "not_setup" });
-  return res.text();
-}
-const parseChanges = text => { const o = JSON.parse(text || "{}"); return new Map(Object.entries((o && o.people) || {})); };
-const parseHistory = text => { const o = JSON.parse(text || "[]"); return Array.isArray(o) ? o : (o && o.entries) || []; };
-const learnNames = list => { for (const e of list) if (e && e.by && e.byName) S.names.set(e.by, e.byName); };
 
-async function initGitHub() {
+async function initFirebase() {
   S.mode = "connecting"; emit("mode");
-  token = U.load(TOKEN_KEY, null);
-  if (token) await checkToken().catch(e => { if (e.code === "unauthenticated" || e.code === "permission_denied") forget("GitHub no longer accepts the token saved on this device. Sign in again to save changes."); });
-  await loadRecord(true);
-  startPolling();
-}
-async function loadRecord(first) {
-  let changes, hist, bundled = false;
+  const ver = FB.sdkVersion || "11.0.0";
+  const base = `https://www.gstatic.com/firebasejs/${ver}`;
+  let appMod;
   try {
-    const [c, h] = await Promise.all([readFile(G.changes), readFile(G.history).catch(e => e.status === 404 || e.code === "not_setup" ? "[]" : Promise.reject(e))]);
-    changes = parseChanges(c); hist = parseHistory(h);
+    [appMod, authMod, fsMod] = await Promise.all([
+      import(`${base}/firebase-app.js`),
+      import(`${base}/firebase-auth.js`),
+      import(`${base}/firebase-firestore.js`)
+    ]);
   } catch (e) {
-    if (e.code === "unauthenticated" && token) { forget("GitHub no longer accepts the saved token. Sign in again to save changes."); return loadRecord(first); }
-    try { changes = parseChanges(await readBundled(G.changes)); hist = parseHistory(await readBundled(G.history).catch(() => "[]")); bundled = true; }
-    catch (e2) { changes = changes || new Map(); hist = hist || []; bundled = true; }
-    S.notice = e.code === "rate_limited" ? "GitHub is limiting requests from this connection for a while, so this is the copy saved with the page."
-      : e.code === "not_setup" ? "" : "GitHub could not be reached, so this is the copy saved with the page.";
-    emit("notice");
+    console.error(e);
+    S.mode = "readonly"; S.canWrite = false;
+    S.notice = "Could not load Firebase. Check your internet connection and reload.";
+    emit("ready"); return;
   }
-  if (!bundled && S.notice) { S.notice = ""; emit("notice"); }
-  learnNames(hist);
-  S.overrides = changes; S.history = hist;
-  if (first) { S.mode = "shared"; emit("ready"); } else { emit("data"); emit("history"); }
-}
-/* someone else may be saving too: look for a newer commit now and then, while the page is in view */
-let polling = false, listening = false;
-async function poll() {
-  if (polling || !token || document.visibilityState !== "visible") return;
-  polling = true;
-  try {
-    const sha = (await api(`commits/${enc(G.branch)}`, { accept: "application/vnd.github.sha", raw: true })).trim();
-    if (headSha && sha !== headSha) await loadRecord(false);
-    headSha = sha;
-  } catch (e) { /* try again next time */ }
-  polling = false;
-}
-function startPolling() {
-  clearInterval(pollTimer);
-  if (!token) return;
-  if (!listening) { listening = true; document.addEventListener("visibilitychange", poll); }
-  poll();
-  pollTimer = setInterval(poll, 60000);
+
+  fbApp = appMod.initializeApp({
+    apiKey: FB.apiKey,
+    authDomain: FB.authDomain,
+    projectId: FB.projectId,
+    storageBucket: FB.storageBucket,
+    messagingSenderId: FB.messagingSenderId,
+    appId: FB.appId
+  });
+  fbAuth = authMod.getAuth(fbApp);
+  fbDb = fsMod.getFirestore(fbApp);
+
+  authMod.onAuthStateChanged(fbAuth, onFirebaseUser);
+
+  if (authMod.isSignInWithEmailLink(fbAuth, window.location.href)) {
+    pendingLinkHref = window.location.href;
+    const savedEmail = U.load(EMAIL_KEY, "");
+    if (savedEmail) {
+      try {
+        await authMod.signInWithEmailLink(fbAuth, savedEmail, pendingLinkHref);
+        try { localStorage.removeItem(EMAIL_KEY); } catch (e) { /* private mode */ }
+        pendingLinkHref = null; S.awaitingLinkEmail = false;
+        cleanLinkUrl();
+        emit("signed_in");
+      } catch (e) {
+        const code = e && e.code;
+        if (code === "auth/invalid-action-code" || code === "auth/expired-action-code") {
+          pendingLinkHref = null; S.awaitingLinkEmail = false; cleanLinkUrl();
+          S.notice = "That sign-in link has expired or was already used. Request a fresh link under Settings → The record.";
+          emit("notice");
+        } else {
+          S.awaitingLinkEmail = true;
+        }
+      }
+    } else {
+      S.awaitingLinkEmail = true;
+    }
+  }
+
+  let got = false;
+  const timer = setTimeout(() => {
+    if (!got) { S.notice = "The shared record is slow to arrive, so this is the page's base copy for now."; emit("notice"); }
+  }, 10000);
+
+  fsMod.onSnapshot(fsMod.collection(fbDb, "people"), snap => {
+    got = true; clearTimeout(timer);
+    const docs = snap.docs.map(d => {
+      const data = d.data();
+      if (data && data.updatedBy && data.updatedByName) S.names.set(data.updatedBy, data.updatedByName);
+      return [d.id, data];
+    });
+    S.overrides = new Map(docs);
+    if (S.mode !== "shared") {
+      S.mode = "shared";
+      if (S.notice && S.notice.startsWith("The shared record")) S.notice = "";
+      emit("ready");
+      if (S.awaitingLinkEmail) emit("email_link");
+    } else {
+      emit("data");
+    }
+  }, err => {
+    clearTimeout(timer);
+    console.error(err);
+    S.notice = err && err.code === "unavailable"
+      ? "You are offline. Saved changes will reach everyone when the connection returns."
+      : err && err.code === "permission-denied"
+      ? "Sign in under Settings → The record to view the family tree."
+      : "The shared record could not be reached right now.";
+    if (S.mode === "connecting") { S.mode = "readonly"; S.canWrite = false; emit("ready"); }
+    else emit("notice");
+  });
+
+  const histQuery = fsMod.query(fsMod.collection(fbDb, "history"), fsMod.orderBy("at", "desc"), fsMod.limit(800));
+  fsMod.onSnapshot(histQuery, snap => {
+    const list = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+    learnNames(list);
+    S.history = list;
+    emit("history");
+  }, err => { console.warn("Could not listen to history", err); });
 }
 
-/* signing in: a token from github.com/settings/tokens, kept on this device only */
-async function checkToken() {
-  const res = await call(`${API}/user`);
-  const me = await res.json();
-  const scopes = res.headers.get("X-OAuth-Scopes");
-  const repo = await api(repoUrl());
-  const perm = repo.permissions || {};
-  const scoped = scopes === null || /\b(public_repo|repo)\b/.test(scopes) && !(repo.private && !/\brepo\b/.test(scopes));
-  S.gh = { login: me.login, name: me.name || "" };
-  S.me = me.login; S.names.set(me.login, me.name || me.login);
-  S.isAdmin = !!perm.admin; S.canWrite = !!(perm.push && scoped); S.canUpload = S.canWrite;
-  S.tokenNote = scoped ? "" : "This token can read the record but not save to it. Make a new one with the public_repo box ticked.";
-  emit("mode");
+function stopRoleListeners() {
+  if (editorUnsub) { try { editorUnsub(); } catch (e) {} editorUnsub = null; }
+  if (editorsListUnsub) { try { editorsListUnsub(); } catch (e) {} editorsListUnsub = null; }
 }
-S.signIn = async (value, remember = true) => {
-  const t = String(value || "").trim();
-  if (!/^(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})$/.test(t)) throw fail("bad token", { code: "bad_token" });
-  const before = token; token = t;
-  try { await checkToken(); }
-  catch (e) { token = before; throw e; }
-  if (remember) U.store(TOKEN_KEY, t);
-  await loadRecord(false);
-  startPolling();
-  return S.gh;
-};
-function forget(note) {
-  token = null; try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* private mode */ }
-  S.gh = null; S.me = null; S.isAdmin = false; S.canWrite = false; S.canUpload = false; S.tokenNote = "";
-  clearInterval(pollTimer);
-  if (note) { S.notice = note; emit("notice"); }
-  emit("mode");
-}
-S.signOut = () => forget();
-S.signedIn = () => !!S.gh;
-S.tokenUrl = () => G ? `https://github.com/settings/tokens/new?scopes=${G.private ? "repo" : "public_repo"}&description=${encodeURIComponent(U.anyT(C.family.title) + " on " + (location.host || "this computer"))}` : "";
-S.repoUrl = () => G ? `https://github.com/${enc(G.owner)}/${enc(G.repo)}` : "";
 
-/* one change to the family, one commit: the people it touches, its lines in the history, any photo */
-const changesText = people => JSON.stringify({
-  about: "What the family has added to data.js, one entry per person, keyed by the id used in data.js. The page writes this file when someone saves; it can also be edited here. A field set to null clears what data.js says.",
-  people: Object.fromEntries([...people.entries()].sort((a, b) => a[0].localeCompare(b[0])))
-}, null, 2) + "\n";
-const historyText = list => "[\n" + list.map(e => JSON.stringify(e)).join(",\n") + "\n]\n";
-async function commit(puts, logs, blobs, message) {
-  if (!token) throw fail("not signed in", { code: "not_signed_in" });
-  const extra = [];
-  for (const b of blobs) {
-    const r = await api("git/blobs", { method: "POST", body: { content: b.base64, encoding: "base64" } });
-    extra.push({ path: G.root + b.path, mode: "100644", type: "blob", sha: r.sha });
-  }
-  const stamp = S.gh && S.gh.name ? { byName: S.gh.name } : {};
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const parent = (await api(`git/ref/heads/${enc(G.branch)}`)).object.sha;
-    const base = await api(`git/commits/${parent}`);
-    let people = null, hist = null;
-    if (puts.length) {
-      let text;
-      try { text = await readFile(G.changes, parent); }
-      catch (e) { throw e.status === 404 ? fail("no record", { code: "not_setup" }) : e; }
-      people = parseChanges(text);
-      /* someone saved one of these people after this page read them: show theirs, save nothing */
-      const clash = puts.find(([id]) => { const mine = S.overrides.get(id), theirs = people.get(id); return (theirs && theirs.updatedAt) !== (mine && mine.updatedAt); });
-      if (clash) { S.overrides = people; emit("data"); throw fail("changed meanwhile", { code: "conflict" }); }
-      for (const [id, doc] of puts) people.set(id, doc);
-    }
-    if (logs.length) {
-      const text = await readFile(G.history, parent).catch(e => e.status === 404 ? "[]" : Promise.reject(e));
-      hist = logs.map(e => Object.assign({}, e, stamp)).reverse().concat(parseHistory(text)).slice(0, G.keepHistory);
-    }
-    const tree = extra.slice();
-    if (people) tree.push({ path: G.root + G.changes, mode: "100644", type: "blob", content: changesText(people) });
-    if (hist) tree.push({ path: G.root + G.history, mode: "100644", type: "blob", content: historyText(hist) });
-    const t = await api("git/trees", { method: "POST", body: { base_tree: base.tree.sha, tree } });
-    const c = await api("git/commits", { method: "POST", body: { message, tree: t.sha, parents: [parent] } });
-    try { await api(`git/refs/heads/${enc(G.branch)}`, { method: "PATCH", body: { sha: c.sha, force: false } }); }
-    catch (e) { if (e.code === "conflict") continue; throw e; }
-    headSha = c.sha;
-    if (people) { S.overrides = people; emit("data"); }
-    if (hist) { learnNames(hist); S.history = hist; emit("history"); }
-    return c.sha;
-  }
-  throw fail("busy", { code: "busy" });
+function startEditorsList() {
+  if (editorsListUnsub || !fbDb) return;
+  editorsListUnsub = fsMod.onSnapshot(fsMod.collection(fbDb, "editors"), snap => {
+    S.editors = snap.docs
+      .map(d => Object.assign({ id: d.id }, d.data()))
+      .sort((a, b) => String(a.email || a.id).localeCompare(String(b.email || b.id)));
+    emit("editors");
+  }, () => {});
 }
-const messageFor = (logs, fallback) => {
-  const lines = logs.map(e => `${e.name || e.pid}: ${e.summary || "changed"}`);
-  if (!lines.length) return fallback || "Update the family record";
-  const head = lines[0].length > 68 ? lines[0].slice(0, 67) + "…" : lines[0];
-  return lines.length > 1 || head !== lines[0] ? `${head}\n\n${lines.join("\n")}` : head;
+
+function onFirebaseUser(user) {
+  stopRoleListeners();
+  if (!user || !user.email) {
+    S.account = null; S.me = null; S.isAdmin = false; S.canWrite = false; S.canUpload = false; S.editors = [];
+    emit("mode");
+    return;
+  }
+  const email = user.email.toLowerCase();
+  const label = (user.displayName && user.displayName.trim()) || email.split("@")[0] || "Family member";
+  const verified = !!user.emailVerified;
+  S.account = { uid: user.uid, email, name: label, photoURL: user.photoURL || "", emailVerified: verified };
+  S.me = user.uid;
+  S.names.set(user.uid, label);
+
+  const isOwner = verified && !!S.ownerEmail && email === S.ownerEmail;
+  S.isAdmin = isOwner; S.canWrite = isOwner; S.canUpload = isOwner;
+  if (isOwner) startEditorsList();
+  emit("mode");
+
+  if (!verified || !fbDb) return;
+  editorUnsub = fsMod.onSnapshot(fsMod.doc(fbDb, "editors", email), snap => {
+    if (!S.account || S.account.email !== email) return;
+    const data = snap.exists() ? snap.data() : null;
+    const admin = isOwner || !!(data && data.role === "admin");
+    const write = admin || snap.exists();
+    const changed = S.isAdmin !== admin || S.canWrite !== write;
+    S.isAdmin = admin; S.canWrite = write; S.canUpload = write;
+    if (admin) startEditorsList();
+    else if (editorsListUnsub) { editorsListUnsub(); editorsListUnsub = null; S.editors = []; }
+    if (changed) emit("mode");
+  }, () => {
+    /* keep owner flags if reading editors doc fails */
+  });
+}
+
+S.signedIn = () => S.backend === "firebase" ? !!S.account : false;
+
+S.signInWithGoogle = async () => {
+  if (!fbAuth || !authMod) throw fail("not ready", { code: "not_ready" });
+  const provider = new authMod.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  const res = await authMod.signInWithPopup(fbAuth, provider);
+  return { email: res.user.email, name: res.user.displayName || res.user.email };
 };
-/* everything saved inside fn goes out as one commit */
-S.batch = async fn => {
-  if (S.backend !== "github" || batch) return fn();
-  batch = { puts: [], logs: [] };
-  let b;
-  try { await fn(); } finally { b = batch; batch = null; }
-  if (b.puts.length || b.logs.length) await commit(b.puts, b.logs, [], messageFor(b.logs));
+
+S.sendSignInLink = async rawEmail => {
+  if (!fbAuth || !authMod) throw fail("not ready", { code: "not_ready" });
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email)) throw fail("bad email", { code: "auth/invalid-email" });
+  const url = window.location.origin + window.location.pathname;
+  await authMod.sendSignInLinkToEmail(fbAuth, email, { url, handleCodeInApp: true });
+  U.store(EMAIL_KEY, email);
+  return email;
+};
+
+S.finishEmailLink = async rawEmail => {
+  if (!fbAuth || !authMod || !pendingLinkHref) throw fail("no pending link", { code: "auth/invalid-action-code" });
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email)) throw fail("bad email", { code: "auth/invalid-email" });
+  const res = await authMod.signInWithEmailLink(fbAuth, email, pendingLinkHref);
+  try { localStorage.removeItem(EMAIL_KEY); } catch (e) { /* private mode */ }
+  pendingLinkHref = null; S.awaitingLinkEmail = false;
+  cleanLinkUrl();
+  emit("mode");
+  return { email: res.user.email, name: res.user.displayName || res.user.email };
+};
+
+S.cancelEmailLink = () => {
+  pendingLinkHref = null; S.awaitingLinkEmail = false;
+  cleanLinkUrl();
+  emit("mode");
+};
+
+S.signOut = async () => {
+  if (fbAuth && authMod) await authMod.signOut(fbAuth);
+};
+
+S.addEditor = async (rawEmail, rawNote) => {
+  if (!fbDb || !fsMod || !S.isAdmin || !S.account) throw fail("permission denied", { code: "permission-denied" });
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email) || email.length > 254) throw fail("Enter a valid email address.", { code: "bad_email" });
+  const doc = {
+    email,
+    role: email === S.ownerEmail ? "admin" : "editor",
+    addedAt: new Date().toISOString(),
+    addedBy: S.account.email
+  };
+  const note = String(rawNote || "").trim().slice(0, 200);
+  if (note) doc.note = note;
+  await fsMod.setDoc(fsMod.doc(fbDb, "editors", email), doc);
+  return email;
+};
+
+S.removeEditor = async rawEmail => {
+  if (!fbDb || !fsMod || !S.isAdmin) throw fail("permission denied", { code: "permission-denied" });
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!email || email === S.ownerEmail) throw fail("The owner account cannot be removed.", { code: "owner_protected" });
+  await fsMod.deleteDoc(fsMod.doc(fbDb, "editors", email));
 };
 
 /* ═══════════════════════ claude.ai: the artifact's shared record ═══════════════════════ */
@@ -257,48 +314,101 @@ async function initClaude() {
 /* ── writing ───────────────────────────────────────────────────────────── */
 S.ready = () => S.mode === "shared" || S.mode === "local";
 S.editable = () => S.ready() && S.canWrite;
-S.newId = () => (S.backend === "claude" && S.db) ? S.db.collection("people").doc().id : U.uid();
+S.newId = () => {
+  if (S.backend === "firebase" && fbDb && fsMod) return fsMod.doc(fsMod.collection(fbDb, "people")).id;
+  if (S.backend === "claude" && S.db) return S.db.collection("people").doc().id;
+  return U.uid();
+};
+
+S.batch = async fn => {
+  if (S.backend !== "firebase" || !fbDb || !fsMod || activeBatch) return fn();
+  activeBatch = { ops: [] };
+  let captured = null, ok = false;
+  try {
+    await fn();
+    ok = true;
+  } finally {
+    captured = activeBatch;
+    activeBatch = null;
+  }
+  if (!ok || !captured || !captured.ops.length) return;
+  for (let i = 0; i < captured.ops.length; i += 450) {
+    const wb = fsMod.writeBatch(fbDb);
+    for (const op of captured.ops.slice(i, i + 450)) {
+      if (op.kind === "put") wb.set(fsMod.doc(fbDb, "people", op.id), op.data);
+      else if (op.kind === "log") wb.set(fsMod.doc(fsMod.collection(fbDb, "history")), op.data);
+    }
+    await wb.commit();
+  }
+};
+
 S.put = async (id, doc) => {
-  if (S.backend === "github") { if (batch) { batch.puts.push([id, doc]); return; } await commit([[id, doc]], [], [], messageFor([], `Update ${id}`)); return; }
+  if (S.backend === "firebase") {
+    if (!fbDb || S.mode !== "shared") throw fail("not connected", { code: "not_ready" });
+    if (!S.account) throw fail("not signed in", { code: "not_signed_in" });
+    const payload = sanitize(Object.assign({}, doc, S.account.name ? { updatedByName: S.account.name } : {}));
+    if (activeBatch) { activeBatch.ops.push({ kind: "put", id, data: payload }); return; }
+    await fsMod.setDoc(fsMod.doc(fbDb, "people", id), payload);
+    return;
+  }
   if (S.mode === "local") { local.people[id] = doc; persist(); S.overrides.set(id, doc); emit("data"); return; }
   if (!S.db || S.mode !== "shared") throw fail("not connected", { code: "not_ready" });
   await S.db.doc("people/" + id).set(doc);
   S.canWrite = true;
 };
+
 S.log = async entry => {
-  if (S.backend === "github") { if (batch) { batch.logs.push(entry); return; } await commit([], [entry], [], messageFor([entry])); return; }
+  if (S.backend === "firebase") {
+    if (!fbDb || S.mode !== "shared") return;
+    const payload = sanitize(Object.assign({}, entry, S.account && S.account.name && !entry.byName ? { byName: S.account.name } : {}));
+    if (activeBatch) { activeBatch.ops.push({ kind: "log", data: payload }); return; }
+    try { await fsMod.addDoc(fsMod.collection(fbDb, "history"), payload); }
+    catch (e) { console.warn("The change was saved but not logged", e); }
+    return;
+  }
   if (S.mode === "local") { local.history.unshift(Object.assign({ id: U.uid() }, entry)); local.history = local.history.slice(0, 800); persist(); S.history = local.history.slice(); emit("history"); return; }
   try { await S.db.collection("history").add(entry); } catch (e) { console.warn("The change was saved but not logged", e); }
 };
+
 S.why = ex => {
-  const code = ex && ex.code, gh = S.backend === "github";
+  const code = ex && ex.code;
   if (code === "not_signed_in") return "Sign in first: open Settings, then The record.";
-  if (code === "unauthenticated" && gh) { forget(); return "GitHub no longer accepts your token. Sign in again from Settings."; }
-  if (code === "conflict") return "Someone else saved this person a moment ago, so this was not saved. Their change is showing now; add yours again.";
-  if (code === "busy") return "Others were saving at the same moment. Try again.";
-  if (code === "rate_limited") return "GitHub is limiting requests for a few minutes. Try again shortly.";
-  if (code === "not_setup") return `The family record is not on GitHub yet: ${G ? G.root + G.changes : "the data file"} is missing from the ${G ? G.branch : "main"} branch.`;
-  if (code === "too_large") return ex.message;
-  if (code === "invalid_argument" || code === "permission_denied" || code === "unauthenticated") {
+  if (code === "too_large" || code === "bad_email" || code === "owner_protected") return ex.message;
+  if (code === "permission-denied" || code === "permission_denied" || code === "unauthenticated" || code === "invalid-argument" || code === "invalid_argument") {
+    if (S.backend === "firebase") {
+      if (!S.account) return "Sign in first under Settings → The record.";
+      S.canWrite = false; S.canUpload = false; emit("mode");
+      return `Your email (${S.account.email}) is not on the editors list yet. Ask the owner to add it under Settings → The record.`;
+    }
     S.canWrite = false; emit("mode");
-    return gh ? "Your GitHub account can read this record but not save to it. Ask the owner to add you as a collaborator on the repository."
-      : "Your access to this page lets you read but not change it. Ask the person who shared it for Contributor or Editor access.";
+    return "Your access to this page lets you read but not change it.";
   }
   if (code === "not_ready") return "The record is still loading. Try again in a moment.";
+  if (code === "unavailable") return "Could not reach the database. Check your internet connection and try again.";
   return "That did not save. Check the connection and try again.";
 };
+
 S.signInError = ex => {
   const code = ex && ex.code;
-  if (code === "bad_token") return "That does not look like a GitHub token. A token starts with ghp_ or github_pat_.";
-  if (code === "unauthenticated") return "GitHub did not accept that token. It may have expired or been mistyped.";
-  if (code === "permission_denied") return "That token cannot see this repository.";
-  if (code === "rate_limited") return "GitHub is limiting requests for a few minutes. Try again shortly.";
-  if (code === "unavailable") return "GitHub could not be reached. Check the connection.";
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "";
+  if (code === "auth/popup-blocked") return "Your browser blocked the sign-in window. Allow pop-ups for this site, or use an emailed sign-in link below.";
+  if (code === "auth/unauthorized-domain") return "This domain is not yet listed under Firebase Authentication → Settings → Authorized domains.";
+  if (code === "auth/operation-not-allowed") return "Email-link sign-in is not turned on yet in Firebase Authentication. Sign in with Google, or enable Email link under Authentication → Sign-in method.";
+  if (code === "auth/invalid-email") return "Enter a complete email address, such as name@example.com.";
+  if (code === "auth/invalid-action-code" || code === "auth/expired-action-code") return "That sign-in link has expired or was already used. Request a fresh link.";
+  if (code === "auth/quota-exceeded" || code === "auth/too-many-requests") return "Too many sign-in emails were requested recently. Wait a little while or sign in with Google.";
+  if (code === "auth/network-request-failed") return "Could not reach Google to sign in. Check your connection.";
   return "Signing in did not work. Try again.";
 };
 
 /* ── who did what: ids are stored, names are looked up ─────────────────── */
-S.nameOf = id => id === "local" ? "You" : (S.names.get(id) || (S.backend === "github" ? (id || "") : ""));
+S.nameOf = id => {
+  if (!id) return "";
+  if (id === "local") return "You";
+  if (S.names.has(id)) return S.names.get(id);
+  if (typeof id === "string" && id.includes("@")) return id.split("@")[0];
+  return S.backend === "claude" ? "" : String(id);
+};
 S.resolve = async ids => {
   const want = [...new Set(ids.filter(id => id && id !== "local" && !S.names.has(id)))];
   if (!want.length || !S.user || typeof S.user.profiles !== "function") return false;
@@ -339,26 +449,50 @@ S.importJSON = async (text, model) => {
       if (Object.keys(doc).length <= 3) continue;
       await S.put(rec.id, doc); n++;
     }
-    if (n && S.backend === "github") await S.log({ pid: "", at: new Date().toISOString(), by: S.me, action: "import", summary: `brought in changes for ${U.plural(n, "person", "people")}`, name: "The record" });
+    if (n && S.backend === "firebase") await S.log({ pid: "", at: new Date().toISOString(), by: S.me, action: "import", summary: `brought in changes for ${U.plural(n, "person", "people")}`, name: "The record" });
   });
   return n;
 };
 
 /* ── photos and files ──────────────────────────────────────────────────── */
+async function loadPhoto(ref) {
+  if (!fbDb || !fsMod || photoPending.has(ref)) return;
+  photoPending.add(ref);
+  try {
+    const snap = await fsMod.getDoc(fsMod.doc(fbDb, "photos", ref.slice(6)));
+    const url = snap.exists() && snap.data() && snap.data().dataUrl;
+    if (url) { photoCache.set(ref, url); emit("photo"); }
+  } catch (e) { console.warn("Could not load photograph", e); }
+  finally { photoPending.delete(ref); }
+}
 S.photoUrl = v => {
   if (!v) return "";
   if (/^(https:|data:image\/|blob:|\/_blob\/)/.test(v)) return v;
-  if (G && v.startsWith(G.photos)) return rawUrl(G.root + v);
+  if (v.startsWith("photo:")) {
+    if (photoCache.has(v)) return photoCache.get(v);
+    loadPhoto(v);
+    return BLANK_IMG;
+  }
   return "/_blob/" + encodeURIComponent(v);
 };
-const toBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+const toDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result || "")); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 S.upload = async blob => {
-  if (S.backend === "github") {
-    if (!S.canWrite) throw fail("not signed in", { code: "not_signed_in" });
-    if (blob.size > 4e6) throw fail("That photo is too large even after shrinking. Try a smaller one.", { code: "too_large" });
-    const path = `${G.photos}${U.uid()}.jpg`;
-    await commit([], [], [{ path, base64: await toBase64(blob) }], "Add a photograph");
-    return { id: path, url: S.photoUrl(path) };
+  if (S.backend === "firebase") {
+    if (!fbDb || !fsMod || !S.canWrite || !S.me) throw fail("not signed in", { code: "not_signed_in" });
+    if (blob.size > 580000) throw fail("That photo is too large even after shrinking. Try a smaller one.", { code: "too_large" });
+    const dataUrl = await toDataUrl(blob);
+    if (dataUrl.length > 790000) throw fail("That photo is too large even after shrinking. Try a smaller one.", { code: "too_large" });
+    const id = U.uid();
+    await fsMod.setDoc(fsMod.doc(fbDb, "photos", id), {
+      dataUrl,
+      mime: blob.type || "image/jpeg",
+      size: blob.size,
+      createdAt: new Date().toISOString(),
+      createdBy: S.me
+    });
+    const ref = "photo:" + id;
+    photoCache.set(ref, dataUrl);
+    return { id: ref, url: dataUrl };
   }
   if (!S.assets) throw new Error("Photos can be added once you are signed in.");
   return S.assets.upload(blob);

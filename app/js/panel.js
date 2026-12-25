@@ -32,7 +32,7 @@ P.refresh = () => { if (cur.mode !== "closed" && cur.mode !== "edit") render(); 
 P.edit = (id, kind = "edit", of = null) => {
   const p = A.model.get(id || of);
   if (!p) return;
-  if (!S.editable()) { flash(S.mode === "connecting" ? "The record is still loading." : S.backend === "github" && !S.signedIn() ? "Sign in first: open Settings, then The record." : "Your access to this page is read-only."); return; }
+  if (!S.editable()) { flash(S.mode === "connecting" ? "The record is still loading." : (S.backend === "firebase" || S.backend === "github") && !S.signedIn() ? "Sign in first: open Settings, then The record." : "Your access to this page is read-only."); return; }
   const draft = kind === "edit" ? JSON.parse(JSON.stringify(M.editable(p))) : blank(kind, p);
   const doc = kind === "edit" ? S.overrides.get(p.id) : null;
   cur = { mode: "edit", id: kind === "edit" ? p.id : null, kind, of: kind === "edit" ? null : p.id, draft, lang: U.primary, baseAt: doc ? doc.updatedAt || "" : "", start: JSON.stringify(draft) };
@@ -112,7 +112,7 @@ function view(p) {
   if (S.editable()) acts.append(btn("Edit", () => P.edit(p.id), "", "edit"));
   body.append(acts);
   if (S.editable()) body.append(addRow(p));
-  else if (S.backend === "github" && S.ready() && !S.signedIn()) body.append(h("p", { class: "p-add" }, "Family members can add to this page. ", h("button", { type: "button", class: "plink", text: "Sign in", onclick: () => A.openSignIn() })));
+  else if ((S.backend === "firebase" || S.backend === "github") && S.ready() && !S.signedIn()) body.append(h("p", { class: "p-add" }, "Family members can add to this page. ", h("button", { type: "button", class: "plink", text: "Sign in", onclick: () => A.openSignIn() })));
 
   if (p.placeholder) body.append(h("p", { class: "p-note", text: "Their names were not written down. If you know them, edit this entry to name one, and add the others as brothers or sisters." }));
   body.append(...para(p.story).map(x => (x.classList.add("lead"), x)));
@@ -426,12 +426,12 @@ function photoField(d) {
     const file = input.files && input.files[0]; if (!file) return;
     status.textContent = "Preparing the photo…";
     try {
-      const blob = await shrink(file, 1100);
+      const blob = await shrink(file, S.backend === "firebase" ? 800 : 1100);
       status.textContent = "Uploading…";
       const res = await S.upload(blob);
       d.photo = res.id; cur.photoPreview = URL.createObjectURL(blob);
       render();
-    } catch (e) { status.textContent = e && e.code === "unsupported_type" ? e.message : "The photo did not upload. Try a JPEG or PNG under 20 MB."; }
+    } catch (e) { status.textContent = e && (e.code === "unsupported_type" || e.code === "too_large") ? e.message : "The photo did not upload. Try a JPEG or PNG under 20 MB."; }
   });
   fs.append(img, h("label", { class: "f", for: "f-photo" }, h("span", { class: "f-label", text: d.photo ? "Replace the photograph" : "Add a photograph" }), input), status);
   if (d.photo) fs.append(h("button", { type: "button", class: "plink danger", text: "Remove the photograph", onclick: () => { delete d.photo; cur.photoPreview = null; render(); } }));
@@ -441,10 +441,16 @@ async function shrink(file, max) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    return await new Promise(res => c.toBlob(res, "image/jpeg", 0.86));
+    const encode = (limit, q) => {
+      const k = Math.min(1, limit / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      return new Promise(res => c.toBlob(res, "image/jpeg", q));
+    };
+    let blob = await encode(max, 0.84);
+    if (S.backend === "firebase" && blob && blob.size > 340000) blob = await encode(Math.min(max, 680), 0.72);
+    if (S.backend === "firebase" && blob && blob.size > 480000) blob = await encode(540, 0.65);
+    return blob;
   } finally { URL.revokeObjectURL(url); }
 }
 function getPath(o, path) { return path.split(".").reduce((a, k) => a == null ? undefined : a[k], o); }

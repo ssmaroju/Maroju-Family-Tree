@@ -168,23 +168,18 @@ window.TREE_CONFIG = {
      `foldBelow` start closed. Everyone can open them. */
   growth: { foldAbove: 400, foldBelow: 5 },
 
-  /* Where the family record is kept. Everyone can read it; collaborators on this GitHub
-     repository sign in with a token and their changes are committed here. Remove this block
-     and changes stay in each person's own browser instead.
-       root     the folder of the repository that holds this page
-       changes  what the family has added to data.js, one entry per person
-       history  one line per save, newest first; older ones stay in the git history
-       photos   where photographs are committed
-       private  true if the repository is private (tokens then need the "repo" box) */
-  github: {
-    owner: "ssmaroju",
-    repo: "Maroju-Family-Tree",
-    branch: "main",
-    root: "app/",
-    changes: "data/changes.json",
-    history: "data/history.json",
-    photos: "photos/",
-    keepHistory: 400,
-    private: false
+  /* Where the family record is kept. Everyone with the link can read it; family members whose
+     email address is on the editors list sign in with Google or an emailed link, and every
+     change appears for everyone at once. Remove this block and changes stay in each person's
+     own browser instead. */
+  firebase: {
+    apiKey: "AIzaSyADWYmJoqqZBb8RXX_fqdJbhAJMf1W1qmE",
+    authDomain: "maroju-family-tree-c5788.firebaseapp.com",
+    projectId: "maroju-family-tree-c5788",
+    storageBucket: "maroju-family-tree-c5788.firebasestorage.app",
+    messagingSenderId: "511691863948",
+    appId: "1:511691863948:web:00573c5176b5734de788a9",
+    ownerEmail: "ssmaroju@gmail.com",
+    sdkVersion: "11.0.0"
   }
 };

@@ -262,7 +262,7 @@ function openSettings() {
 }
 function openSignIn() {
   openSettings();
-  const f = $("#set-token") || $("#set-signout");
+  const f = $("#set-google") || $("#set-link-email") || $("#set-signout");
   if (f) { f.scrollIntoView({ block: "center", behavior: app.reduced ? "auto" : "smooth" }); f.focus({ preventScroll: true }); }
 }
 function closeSettings(back = true) {
@@ -289,7 +289,8 @@ function buildSettings(keepFocus) {
   const folds = h("div", { class: "row" },
     h("button", { type: "button", class: "btn quiet small", id: "set-open", onclick: () => { app.state.folded.clear(); app.view.render({ animate: true }); toast("Every branch is open."); } }, U.icon("plus"), h("span", { text: "Open every branch" })),
     h("button", { type: "button", class: "btn quiet small", id: "set-fold", onclick: () => { foldFrom(4); app.view.render({ animate: true }); toast("Folded after the fourth generation."); } }, U.icon("minus"), h("span", { text: "Fold after generation IV" })));
-  const rec = h("div", { class: "set-rec" }, h("p", { class: "hint", text: modeText("settings") }), S.backend === "github" ? signInBlock() : null,
+  const rec = h("div", { class: "set-rec" }, h("p", { class: "hint", text: modeText("settings") }), S.backend === "firebase" ? signInBlock() : null,
+    S.backend === "firebase" && S.isAdmin ? editorsBlock() : null,
     h("div", { class: "row" }, h("button", { type: "button", class: "btn quiet small", onclick: exportAll, disabled: !S.canSave() }, U.icon("down"), h("span", { text: "Download everyone (JSON)" }))));
   if (S.mode === "local" || S.isAdmin) {
     const file = h("input", { type: "file", id: "set-import", accept: "application/json,.json", class: "visually-hidden" });
@@ -308,26 +309,89 @@ function buildSettings(keepFocus) {
   box.scrollTop = scroll;
   if (focused) { const f = box.querySelector("#" + CSS.escape(focused)); if (f) f.focus({ preventScroll: true }); }
 }
-/* signing in to save to the family record on GitHub */
+/* signing in to save to the family record on Firebase */
 function signInBlock() {
-  if (S.signedIn()) return h("div", { class: "signin" },
-    S.tokenNote ? h("p", { class: "err", text: S.tokenNote }) : null,
-    h("div", { class: "row" }, h("button", { type: "button", class: "btn quiet small", id: "set-signout", onclick: () => { S.signOut(); toast("Signed out on this device."); } }, U.icon("close"), h("span", { text: `Sign out ${S.gh.login}` }))));
-  const input = h("input", { type: "password", id: "set-token", autocomplete: "off", spellcheck: "false", placeholder: "ghp_… or github_pat_…", "aria-describedby": "set-token-help" });
+  if (S.awaitingLinkEmail) {
+    const input = h("input", { type: "email", id: "set-link-email", autocomplete: "email", placeholder: "name@example.com" });
+    const err = h("p", { class: "err", role: "alert" });
+    const finish = async () => {
+      err.textContent = ""; doneBtn.disabled = true;
+      try { const me = await S.finishEmailLink(input.value); toast(`Signed in as ${me.email}.`); }
+      catch (e) { err.textContent = S.signInError(e); doneBtn.disabled = false; input.focus(); }
+    };
+    input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); finish(); } });
+    const doneBtn = h("button", { type: "button", class: "btn primary small", onclick: finish }, h("span", { text: "Finish signing in" }));
+    const cancelBtn = h("button", { type: "button", class: "btn quiet small", onclick: () => S.cancelEmailLink() }, h("span", { text: "Cancel" }));
+    return h("div", { class: "signin" },
+      h("label", { class: "f", for: "set-link-email" }, h("span", { class: "f-label", text: "Confirm your email to complete the sign-in link" }), input),
+      err, h("div", { class: "row" }, doneBtn, cancelBtn));
+  }
+  if (S.signedIn()) {
+    return h("div", { class: "signin" },
+      h("div", { class: "row" }, h("button", { type: "button", class: "btn quiet small", id: "set-signout", onclick: async () => { await S.signOut(); toast("Signed out on this device."); } }, U.icon("close"), h("span", { text: `Sign out ${S.account.email}` }))));
+  }
   const err = h("p", { class: "err", role: "alert" });
-  const go = async () => {
-    err.textContent = ""; button.disabled = true;
-    try { const me = await S.signIn(input.value); toast(`Signed in as ${me.login}.`); }
-    catch (e) { err.textContent = S.signInError(e); button.disabled = false; input.focus(); }
+  const sent = h("p", { class: "signin-ok", role: "status", hidden: true });
+  const gBtn = h("button", { type: "button", class: "btn primary small", id: "set-google", onclick: async () => {
+    err.textContent = ""; gBtn.disabled = true;
+    try { const me = await S.signInWithGoogle(); toast(`Signed in as ${me.email}.`); }
+    catch (e) { const msg = S.signInError(e); if (msg) err.textContent = msg; gBtn.disabled = false; }
+  } }, U.icon("people"), h("span", { text: "Sign in with Google" }));
+
+  const emailIn = h("input", { type: "email", id: "set-link-email", autocomplete: "email", placeholder: "name@example.com" });
+  const sendLink = async () => {
+    err.textContent = ""; sent.hidden = true; linkBtn.disabled = true;
+    try {
+      const to = await S.sendSignInLink(emailIn.value);
+      emailIn.value = "";
+      sent.textContent = `Sent a sign-in link to ${to}. Open that email and follow the link to finish signing in.`;
+      sent.hidden = false;
+    } catch (e) { err.textContent = S.signInError(e); emailIn.focus(); }
+    finally { linkBtn.disabled = false; }
   };
-  input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-  const button = h("button", { type: "button", class: "btn primary small", id: "set-signin", onclick: go }, h("span", { text: "Sign in" }));
+  emailIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); sendLink(); } });
+  const linkBtn = h("button", { type: "button", class: "btn quiet small", id: "set-send-link", onclick: sendLink }, U.icon("link"), h("span", { text: "Email me a sign-in link" }));
+
   return h("div", { class: "signin" },
-    h("label", { class: "f", for: "set-token" }, h("span", { class: "f-label", text: "Your GitHub token" }), input),
-    h("p", { class: "hint", id: "set-token-help" },
-      h("a", { href: S.tokenUrl(), target: "_blank", rel: "noopener noreferrer", text: "Make a token" }), ` on GitHub with the ${S.repo && S.repo.private ? "repo" : "public_repo"} box ticked, and paste it here. It stays on this device. `,
-      h("a", { href: S.repoUrl() + "#readme", target: "_blank", rel: "noopener noreferrer", text: "How it works" }), "."),
-    err, h("div", { class: "row" }, button));
+    h("div", { class: "row" }, gBtn),
+    h("div", { class: "signin-or" },
+      h("label", { class: "f", for: "set-link-email" }, h("span", { class: "f-label", text: "Or get a one-time link by email" }), emailIn),
+      h("div", { class: "row" }, linkBtn)),
+    sent, err);
+}
+/* owner control over which email addresses may edit the family tree */
+function editorsBlock() {
+  const entries = S.editors.slice();
+  if (S.ownerEmail && !entries.some(e => (e.email || e.id) === S.ownerEmail)) entries.unshift({ id: S.ownerEmail, email: S.ownerEmail, role: "admin" });
+  const list = h("ul", { class: "ed-list" }, entries.map(e => {
+    const email = e.email || e.id;
+    const isOwner = email === S.ownerEmail;
+    return h("li", {},
+      h("span", { class: "ed-who" }, email, e.note ? h("span", { class: "ed-tag", text: `· ${e.note}` }) : null, isOwner ? h("span", { class: "ed-tag", text: "(owner)" }) : null),
+      !isOwner ? h("button", { type: "button", class: "plink danger", text: "Remove", onclick: async () => {
+        try { await S.removeEditor(email); toast(`Removed ${email}.`); } catch (ex) { toast(S.why(ex)); }
+      } }) : null);
+  }));
+  const emailIn = h("input", { type: "email", id: "set-ed-email", autocomplete: "off", placeholder: "family.member@example.com", "aria-label": "Family member email address" });
+  const noteIn = h("input", { type: "text", id: "set-ed-note", autocomplete: "off", placeholder: "Who this is (optional)", "aria-label": "Name or note (optional)" });
+  const err = h("p", { class: "err", role: "alert" });
+  const add = async () => {
+    err.textContent = ""; addBtn.disabled = true;
+    try {
+      const added = await S.addEditor(emailIn.value, noteIn.value);
+      emailIn.value = ""; noteIn.value = "";
+      toast(`${added} can now edit the tree.`);
+    } catch (ex) { err.textContent = S.why(ex); emailIn.focus(); }
+    finally { addBtn.disabled = false; }
+  };
+  emailIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+  noteIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+  const addBtn = h("button", { type: "button", class: "btn quiet small", onclick: add }, U.icon("plus"), h("span", { text: "Allow this email to edit" }));
+  return h("div", { class: "ed-box" },
+    h("h4", { text: "Who can edit" }),
+    h("p", { class: "hint", text: "People on this list can sign in with Google or an emailed link to add and edit family records." }),
+    list,
+    h("div", { class: "ed-add" }, emailIn, noteIn, err, h("div", { class: "row" }, addBtn)));
 }
 function swatch(t) {
   const v = isDark() ? t.dark : t.light, c = U.css;
@@ -365,12 +429,13 @@ async function importFile(input) {
   catch (e) { toast(e && e.message && !e.code ? e.message : S.why(e)); }
 }
 function modeText(where) {
-  if (S.backend === "github") {
-    if (S.mode === "connecting") return "Reading the family record from GitHub…";
-    if (S.signedIn() && S.canWrite) return `Signed in as ${S.gh.login}. What you add is saved to the family record on GitHub, and every change can be undone.`;
-    if (S.signedIn()) return `Signed in as ${S.gh.login}, who cannot save to this record yet. Ask the owner to add you as a collaborator on the GitHub repository.`;
-    return where === "settings" ? "Anyone can read this tree. Collaborators on its GitHub repository can sign in here to add to it; every change is saved there with its history."
-      : "Anyone can read this tree. Family members who are collaborators on its GitHub repository sign in under Settings, then The record, to add to it; every change is saved there with its history.";
+  if (S.backend === "firebase") {
+    if (S.mode === "connecting") return "Connecting to the family record…";
+    if (S.signedIn() && S.canWrite) return `Signed in as ${S.account.email}. Changes appear for everyone right away, and every change can be undone.`;
+    if (S.signedIn()) return `Signed in as ${S.account.email}, which is not on the editors list yet. Ask the owner to add this email address.`;
+    return where === "settings"
+      ? "Anyone with the link can read this tree. Family members on the editors list can sign in here with Google or an emailed link to add to it."
+      : "Anyone with the link can read this tree. Family members on the editors list sign in under Settings, then The record, with Google or an emailed link; changes show up for everyone right away.";
   }
   if (S.mode === "shared") return S.canWrite ? "Everyone with access to this page sees the same tree. Each change is kept in that person's history and can be undone." : "You can read this tree. To add to it, ask whoever shared it with you for Contributor access.";
   if (S.mode === "local") return "This copy is not connected to the shared record, so changes stay in this browser. Download them to keep them.";
@@ -476,8 +541,11 @@ function onStore(what) {
     if (pendingSelect && app.model.get(pendingSelect)) { const id = pendingSelect; pendingSelect = null; select(id, { from: "save" }); }
     P.afterData(); drawBelowSoon(); PR.refresh();
   }
-  if (what === "mode" || what === "ready") { document.body.classList.toggle("can-edit", S.editable()); P.refresh(); drawBelowSoon(); if (!$("#settings").hidden) buildSettings(true); }
+  if (what === "mode" || what === "ready" || what === "editors") { document.body.classList.toggle("can-edit", S.editable()); P.refresh(); drawBelowSoon(); if (!$("#settings").hidden) buildSettings(true); }
   if (what === "history") { P.refresh(); drawBelowSoon(); }
+  if (what === "photo") P.refresh();
+  if (what === "signed_in") toast("Signed in.");
+  if (what === "email_link") openSignIn();
   if (what === "notice" || what === "mode") showNotice();
 }
 
