@@ -40,7 +40,7 @@ function palette() {
     rules: o.saveInk ? null : c("paperRules"), margin: o.saveInk ? null : c("margin")
   };
 }
-const layoutSet = () => ({ textSize: 1, names: A.settings.names, spouses: A.settings.spouses, lifespans: A.settings.lifespans, lines: o.lines, lineColours: A.settings.lineColours });
+const layoutSet = () => ({ forPrint: true, textSize: 1, names: A.settings.names, spouses: A.settings.spouses, lifespans: A.settings.lifespans, lines: o.lines, lineColours: A.settings.lineColours });
 const shown = withTrace => o.scope === "shown" ? { folded: A.state.folded, trace: withTrace ? A.state.trace : null } : { folded: new Set(), trace: null };
 const lang = () => A.settings.names === "both" ? U.primary : A.settings.names;
 function marked() {

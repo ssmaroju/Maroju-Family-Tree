@@ -19,7 +19,7 @@ function loadSettings() {
   return s;
 }
 const keepSettings = () => U.store(SKEY, app.settings);
-const wide = () => window.innerWidth >= 900;
+const wide = () => window.innerWidth >= 740;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 /* on claude.ai the viewer may set data-theme="dark" or "light" on the page; "as the device" follows it */
 const viewerTheme = () => document.documentElement.getAttribute("data-theme");
@@ -60,6 +60,8 @@ function applyTheme() {
   const root = document.documentElement;
   if (app.settings.mode === "auto") root.removeAttribute("data-mode"); else root.dataset.mode = app.settings.mode;
   root.dataset.palette = app.settings.theme;
+  const tc = $("#theme-color");
+  if (tc) { const v = isDark() ? t.dark : t.light; tc.content = U.css(v.ground); }
   applyEmblem();
 }
 function symbolGlyph(code) {
@@ -554,12 +556,14 @@ function setupHeader() {
     const q = $("#q"); q.placeholder = "Whose line? Type a name"; q.focus();
   });
   $("#b-print").addEventListener("click", () => PR.open());
+  const accBtn = $("#b-account");
+  if (accBtn) accBtn.addEventListener("click", () => openSignIn());
   $("#b-settings").addEventListener("click", () => $("#settings").hidden ? openSettings() : closeSettings());
   $("#z-in").addEventListener("click", () => app.view.zoomBy(1.25));
   $("#z-out").addEventListener("click", () => app.view.zoomBy(0.8));
   $("#z-pct").addEventListener("click", () => app.view.setScale(1));
   $("#z-fit").addEventListener("click", () => app.view.fit());
-  document.addEventListener("pointerdown", e => { const box = $("#settings"); if (!box.hidden && !box.contains(e.target) && !e.target.closest("#b-settings")) closeSettings(false); });
+  document.addEventListener("pointerdown", e => { const box = $("#settings"); if (!box.hidden && !box.contains(e.target) && !e.target.closest("#b-settings, #b-account")) closeSettings(false); });
   document.addEventListener("keydown", e => {
     if (e.defaultPrevented || PR.isOpen()) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
@@ -571,6 +575,25 @@ function setupHeader() {
       else if (app.state.trace) trace(null);
     }
   });
+}
+
+function updateAccountButton() {
+  const b = $("#b-account");
+  if (!b) return;
+  const span = b.querySelector("span");
+  if (S.signedIn() && S.account) {
+    const short = (S.account.name || S.account.email || "Account").split(/\s+/)[0];
+    if (span) span.textContent = short;
+    b.classList.add("signed-in");
+    b.classList.toggle("can-write", !!S.canWrite);
+    b.title = S.canWrite ? `Signed in as ${S.account.email} (can edit)` : `Signed in as ${S.account.email} (read-only)`;
+    b.setAttribute("aria-label", b.title);
+  } else {
+    if (span) span.textContent = "Sign in";
+    b.classList.remove("signed-in", "can-write");
+    b.title = "Sign in to edit the family tree";
+    b.setAttribute("aria-label", "Sign in to edit the family tree");
+  }
 }
 
 /* ── the shared record ─────────────────────────────────────────────────── */
@@ -587,7 +610,7 @@ function onStore(what) {
     if (pendingSelect && app.model.get(pendingSelect)) { const id = pendingSelect; pendingSelect = null; select(id, { from: "save" }); }
     P.afterData(); drawBelowSoon(); PR.refresh();
   }
-  if (what === "mode" || what === "ready" || what === "editors") { document.body.classList.toggle("can-edit", S.editable()); P.refresh(); drawBelowSoon(); if (!$("#settings").hidden) buildSettings(true); }
+  if (what === "mode" || what === "ready" || what === "editors") { document.body.classList.toggle("can-edit", S.editable()); updateAccountButton(); P.refresh(); drawBelowSoon(); if (!$("#settings").hidden) buildSettings(true); }
   if (what === "history") { P.refresh(); drawBelowSoon(); }
   if (what === "photo") P.refresh();
   if (what === "signed_in") toast("Signed in.");
@@ -631,9 +654,13 @@ function start(hot) {
   if (hot.scroll && app.view.stage) { app.view.stage.scrollLeft = hot.scroll[0]; app.view.stage.scrollTop = hot.scroll[1]; }
   drawBelow();
   window.addEventListener("hashchange", readHash);
-  window.addEventListener("resize", U.debounce(() => { sizeChanged(); if (app.viewName === "fan") app.view.render(); }, 150));
+  window.addEventListener("resize", U.debounce(() => {
+    sizeChanged();
+    if (app.viewName === "fan" || app.viewName === "list") app.view.render();
+    else if (app.view) app.view.room();
+  }, 150));
   new ResizeObserver(() => sizeChanged()).observe($("#top"));
-  const followDevice = () => { if (app.settings.mode === "auto") { applyEmblem(); app.view.render({ restyle: true }); if (!$("#settings").hidden) buildSettings(true); PR.refresh(); } };
+  const followDevice = () => { if (app.settings.mode === "auto") { applyTheme(); app.view.render({ restyle: true }); if (!$("#settings").hidden) buildSettings(true); PR.refresh(); } };
   darkQuery.addEventListener("change", followDevice);
   new MutationObserver(followDevice).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   if (window.claude && window.claude.hot && typeof window.claude.hot.snapshot === "function") window.claude.hot.snapshot(snapshot);

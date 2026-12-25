@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" id="theme-color" content="#F9F3E6">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com https://raw.githubusercontent.com; frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://www.gstatic.com https://api.github.com https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Maroju family tree</title>
@@ -40,6 +43,7 @@
   <div class="tools">
     <button type="button" class="btn quiet" id="b-trace" data-icon="trace" title="Show one person's line back to the founder"><span>Trace a line</span></button>
     <button type="button" class="btn quiet" id="b-print" data-icon="print" title="Print, or download a PDF"><span>Print</span></button>
+    <button type="button" class="btn quiet" id="b-account" data-icon="people" title="Sign in to edit the family tree"><span>Sign in</span></button>
     <button type="button" class="icon-btn" id="b-settings" data-icon="sliders" aria-label="Settings" aria-expanded="false" aria-controls="settings" title="Settings"></button>
   </div>
 </header>

@@ -41,6 +41,43 @@ class Stage {
       const r = st.getBoundingClientRect();
       this.zoomBy(Math.exp(-e.deltaY * 0.0085), { x: e.clientX - r.left, y: e.clientY - r.top });
     }, { passive: false });
+    /* two-finger pinch-to-zoom on iPhone, Android, and iPad for Tree and Fan views */
+    let pinch = null;
+    const touchDist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const touchMid = (t, r) => ({ x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top });
+    st.addEventListener("touchstart", e => {
+      if (!this.zoomable || e.touches.length !== 2) return;
+      const d = touchDist(e.touches);
+      if (d < 8) return;
+      const r = st.getBoundingClientRect(), mid = touchMid(e.touches, r);
+      pinch = {
+        d0: d, k0: this.scale,
+        wx: (st.scrollLeft + mid.x) / this.scale,
+        wy: (st.scrollTop + mid.y) / this.scale
+      };
+    }, { passive: true });
+    st.addEventListener("touchmove", e => {
+      if (!pinch || !this.zoomable || e.touches.length !== 2) return;
+      e.preventDefault();
+      const d = touchDist(e.touches);
+      if (d < 8) return;
+      const r = st.getBoundingClientRect(), mid = touchMid(e.touches, r);
+      const k = U.clamp(pinch.k0 * (d / pinch.d0), 0.18, 2.6);
+      this.scale = k; this.applySize();
+      st.scrollLeft = pinch.wx * k - mid.x;
+      st.scrollTop = pinch.wy * k - mid.y;
+      this.app.zoomChanged(k);
+      this.dragged = true;
+    }, { passive: false });
+    const endPinch = e => {
+      if (!pinch) return;
+      if (!e.touches || e.touches.length < 2) {
+        pinch = null;
+        setTimeout(() => { this.dragged = false; }, 80);
+      }
+    };
+    st.addEventListener("touchend", endPinch, { passive: true });
+    st.addEventListener("touchcancel", endPinch, { passive: true });
     st.addEventListener("click", e => {
       if (this.dragged) return;
       if (!e.target.closest(".node, .lrow, .wedge, button, a") && this.app.state.sel) this.app.select(null);
@@ -352,6 +389,17 @@ V.List = class extends Stage {
       if (colour && p.house >= 0) g.select(".glyph").style("fill", d.data.folded ? null : `var(--house-${p.house % 5})`).style("stroke", `var(--house-${p.house % 5})`);
     });
     const lang = set.names === "both" ? U.primary : set.names;
+    let maxRowW = width + 180;
+    for (const n of lay.nodes) {
+      const p = n.data.p;
+      const nmW = U.measure(M.name(p, lang), m.nameFont);
+      const spText = set.spouses !== false && p.spouses.length ? "& " + p.spouses.map(s => M.name(s, lang)).join(" · ") : "";
+      const spW = spText ? U.measure(spText, m.spFont) + 16 : 0;
+      const metaW = 58 * m.s;
+      maxRowW = Math.max(maxRowW, Math.ceil(n.rx + m.glyph / 2 + m.gap + nmW + spW + metaW + 28));
+    }
+    lay.width = Math.max(width, maxRowW);
+    this.box.style.minWidth = maxRowW + "px";
     this.rows.replaceChildren(...lay.nodes.map(n => {
       const p = n.data.p, kids = p.kids.length > 0;
       const row = U.h("div", { class: `lrow${p.placeholder ? " ph" : ""}${n.data.folded ? " folded" : ""}`, role: "listitem button", tabindex: "0", "data-id": p.id,

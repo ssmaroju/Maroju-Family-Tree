@@ -11,6 +11,25 @@ let cur = { mode: "closed" };
 P.init = (app, node) => {
   A = app; el = node;
   el.addEventListener("keydown", e => { if (e.key === "Escape" && cur.mode !== "closed") { e.stopPropagation(); cur.mode === "edit" ? cancelEdit() : A.select(null); } });
+  /* keep focused inputs clear of the virtual keyboard & sticky Save bar on phones and iPads */
+  el.addEventListener("focusin", e => {
+    const t = e.target;
+    if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.type === "file" || t.type === "radio") return;
+    setTimeout(() => { try { t.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (x) {} }, 260);
+  });
+  /* swipe down on the mobile sheet grab bar to close when viewing */
+  let touchY = null;
+  el.addEventListener("touchstart", e => {
+    if (window.innerWidth >= 740 || cur.mode === "edit" || !e.target.closest(".p-grab, .p-top")) { touchY = null; return; }
+    if (body && body.scrollTop > 4) { touchY = null; return; }
+    touchY = e.touches[0].clientY;
+  }, { passive: true });
+  el.addEventListener("touchend", e => {
+    if (touchY == null) return;
+    const dy = (e.changedTouches[0] && e.changedTouches[0].clientY || touchY) - touchY;
+    touchY = null;
+    if (dy > 58) A.select(null);
+  }, { passive: true });
 };
 P.state = () => cur.mode === "closed" ? null : JSON.parse(JSON.stringify({ mode: cur.mode, id: cur.id, kind: cur.kind, of: cur.of, draft: cur.draft, spousesDraft: cur.spousesDraft, lang: cur.lang, baseAt: cur.baseAt, quick: cur.quick }));
 P.restore = snap => { if (snap && snap.mode) { cur = Object.assign({}, snap); render(); } };
@@ -62,7 +81,9 @@ function render(fresh) {
   el.replaceChildren();
   el.classList.add("open"); el.classList.toggle("editing", cur.mode === "edit"); el.removeAttribute("aria-hidden"); el.inert = false;
   body = h("div", { class: "p-body" });
-  el.append(body);
+  const grab = h("div", { class: "p-grab", "aria-hidden": "true" }, h("span"));
+  grab.addEventListener("click", () => { if (window.innerWidth < 740 && cur.mode !== "edit") A.select(null); });
+  el.append(grab, body);
   const p = A.model.get(cur.id || cur.of);
   if (!p) { body.append(h("p", { class: "p-note", text: "This person is no longer in the tree." }), closeBtn()); return; }
   if (cur.mode === "edit") editor(p);
@@ -126,10 +147,11 @@ function view(p) {
     acts.append(btn("Edit", () => P.edit(p.id), "", "edit"));
     if (sp && p.partner) acts.append(btn(`Edit ${M.given(p.partner, lang)}`, () => { A.select(p.partner.id); P.edit(p.partner.id); }, "", "edit"));
     else if (p.spouses.length === 1) acts.append(btn(`Edit ${M.given(p.spouses[0], lang)}`, () => { A.select(p.spouses[0].id); P.edit(p.spouses[0].id); }, "", "edit"));
+  } else if ((S.backend === "firebase" || S.backend === "github") && S.ready() && !S.signedIn()) {
+    acts.append(btn("Sign in to edit", () => A.openSignIn(), "", "people"));
   }
   body.append(acts);
   if (S.editable()) body.append(addRow(p));
-  else if ((S.backend === "firebase" || S.backend === "github") && S.ready() && !S.signedIn()) body.append(h("p", { class: "p-add" }, "Family members can add to this page. ", h("button", { type: "button", class: "plink", text: "Sign in", onclick: () => A.openSignIn() })));
 
   if (p.placeholder) body.append(h("p", { class: "p-note", text: "Their names were not written down. If you know them, edit this entry to name one, and add the others as brothers or sisters." }));
   body.append(...para(p.story).map(x => (x.classList.add("lead"), x)));

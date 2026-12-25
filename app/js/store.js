@@ -97,6 +97,11 @@ async function initFirebase() {
   fbDb = fsMod.getFirestore(fbApp);
 
   authMod.onAuthStateChanged(fbAuth, onFirebaseUser);
+  if (typeof authMod.getRedirectResult === "function") {
+    authMod.getRedirectResult(fbAuth).then(res => {
+      if (res && res.user) emit("signed_in");
+    }).catch(e => { console.warn("Redirect sign-in check:", e); });
+  }
 
   if (authMod.isSignInWithEmailLink(fbAuth, window.location.href)) {
     pendingLinkHref = window.location.href;
@@ -221,8 +226,17 @@ S.signInWithGoogle = async () => {
   if (!fbAuth || !authMod) throw fail("not ready", { code: "not_ready" });
   const provider = new authMod.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  const res = await authMod.signInWithPopup(fbAuth, provider);
-  return { email: res.user.email, name: res.user.displayName || res.user.email };
+  try {
+    const res = await authMod.signInWithPopup(fbAuth, provider);
+    return { email: res.user.email, name: res.user.displayName || res.user.email };
+  } catch (e) {
+    const code = e && e.code;
+    if ((code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") && typeof authMod.signInWithRedirect === "function") {
+      await authMod.signInWithRedirect(fbAuth, provider);
+      return { email: "", name: "" };
+    }
+    throw e;
+  }
 };
 
 S.sendSignInLink = async rawEmail => {
@@ -392,6 +406,7 @@ S.signInError = ex => {
   const code = ex && ex.code;
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "";
   if (code === "auth/popup-blocked") return "Your browser blocked the sign-in window. Allow pop-ups for this site, or use an emailed sign-in link below.";
+  if (ex && /disallowed_useragent/i.test(String(ex.message || ""))) return "Google blocks sign-in inside in-app browsers (such as WhatsApp or Messages). Open this link in Safari or Chrome, or use the emailed sign-in link below.";
   if (code === "auth/unauthorized-domain") return "This domain is not yet listed under Firebase Authentication → Settings → Authorized domains.";
   if (code === "auth/operation-not-allowed") return "Email-link sign-in is not turned on yet in Firebase Authentication. Sign in with Google, or enable Email link under Authentication → Sign-in method.";
   if (code === "auth/invalid-email") return "Enter a complete email address, such as name@example.com.";

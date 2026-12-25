@@ -8,6 +8,10 @@ const L = FT.layout = {};
 L.metrics = (o = {}) => {
   const s = U.clamp(+o.textSize || 1, 0.8, 1.6);
   const nameSize = 16 * s, subSize = 14 * s, metaSize = 13 * s;
+  const screenW = !o.forPrint && typeof window !== "undefined" ? window.innerWidth : 1200;
+  const coarse = !o.forPrint && typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const baseIndent = screenW < 480 ? 14 : screenW < 740 ? 18 : 24;
+  const baseRow = coarse ? 42 : 36;
   return {
     s, nameSize, subSize, metaSize,
     nameFont: U.font(nameSize, { weight: 600 }),
@@ -18,7 +22,7 @@ L.metrics = (o = {}) => {
     badgeFont: U.font(metaSize, { weight: 500, family: "sans" }),
     lineH: 21 * s, subH: 18 * s,
     glyph: 8.5 * s, gap: 9 * s, span: 76 * s, pad: 36 * s, sib: 10 * s, cousin: 18 * s,
-    row: Math.round(36 * s), indent: Math.round(24 * s)
+    row: Math.round(baseRow * s), indent: Math.round(baseIndent * s)
   };
 };
 
