@@ -202,7 +202,7 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidEditor(data, email) {
-      return hasOnlyAllowedFields(data, ["email", "role", "note", "addedAt", "addedBy"])
+      return hasOnlyAllowedFields(data, ["email", "role", "note", "addedAt", "addedBy", "joinCode"])
         && hasRequiredFields(data, ["email", "role", "addedAt", "addedBy"])
         && data.email is string
         && data.email == email
@@ -215,7 +215,47 @@ service cloud.firestore {
         && data.addedAt.size() <= 40
         && data.addedBy is string
         && data.addedBy.size() >= 1
-        && data.addedBy.size() <= 254;
+        && data.addedBy.size() <= 254
+        && (!("joinCode" in data) || (data.joinCode is string && data.joinCode.size() <= 64));
+    }
+
+    // Self-service join: a verified user who opened the owner's invite link adds
+    // themselves as a plain editor. Only works while /meta/invite exists, and only
+    // with its exact code; the code itself is readable by admins only.
+    function inviteDoc() {
+      return /databases/$(database)/documents/meta/invite;
+    }
+    function isSelfJoin(data, email) {
+      return isVerifiedUser()
+        && userEmail() == email
+        && email != "ssmaroju@gmail.com"
+        && exists(inviteDoc())
+        && get(inviteDoc()).data.active == true
+        && isValidEditor(data, email)
+        && data.role == "editor"
+        && data.addedBy == email
+        && "joinCode" in data
+        && data.joinCode == get(inviteDoc()).data.code;
+    }
+
+    // Ask to edit: a verified user files a request under their own email
+    function isValidRequest(data, email) {
+      return hasOnlyAllowedFields(data, ["email", "name", "note", "at"])
+        && hasRequiredFields(data, ["email", "at"])
+        && data.email == email
+        && isValidEmail(email)
+        && (!("name" in data) || (data.name is string && data.name.size() <= 200))
+        && (!("note" in data) || (data.note is string && data.note.size() <= 300))
+        && data.at is string && data.at.size() >= 10 && data.at.size() <= 40;
+    }
+
+    function isValidInvite(data) {
+      return hasOnlyAllowedFields(data, ["code", "active", "createdAt", "createdBy"])
+        && hasRequiredFields(data, ["code", "active", "createdAt", "createdBy"])
+        && data.code is string && data.code.size() >= 16 && data.code.size() <= 64
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.createdBy is string && data.createdBy.size() <= 254;
     }
 
     function isValidPerson(data, personId) {
@@ -328,9 +368,25 @@ service cloud.firestore {
     match /editors/{email} {
       allow get: if isAdmin() || (isVerifiedUser() && userEmail() == email);
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidEditor(request.resource.data, email);
+      allow create: if (isAdmin() && isValidEditor(request.resource.data, email))
+        || isSelfJoin(request.resource.data, email);
       allow update: if isAdmin() && isValidEditor(request.resource.data, email);
       allow delete: if isAdmin() && email != "ssmaroju@gmail.com";
+    }
+
+    // Requests to edit: each person sees and withdraws only their own; admins see all
+    match /requests/{email} {
+      allow get: if isAdmin() || (isVerifiedUser() && userEmail() == email);
+      allow list: if isAdmin();
+      allow create, update: if isVerifiedUser() && userEmail() == email && isValidRequest(request.resource.data, email);
+      allow delete: if isAdmin() || (isVerifiedUser() && userEmail() == email);
+    }
+
+    // The owner's invite link code: admins only, never public
+    match /meta/invite {
+      allow get: if isAdmin();
+      allow create, update: if isAdmin() && isValidInvite(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     // Publicly viewable genealogy records & overrides over data.js;

@@ -478,7 +478,7 @@ function modeText(where) {
   if (S.backend === "firebase") {
     if (S.mode === "connecting") return "Connecting to the family record…";
     if (S.signedIn() && S.canWrite) return `Signed in as ${S.account.email}. Changes appear for everyone right away, and every change can be undone.`;
-    if (S.signedIn()) return `Signed in as ${S.account.email}, which is not on the editors list yet. Ask the owner to add this email address.`;
+    if (S.signedIn()) return `Signed in as ${S.account.email}, which can read but not edit yet. Open Share (the arrow at the top) and choose Ask to edit.`;
     return where === "settings"
       ? "Anyone with the link can read this tree. Family members on the editors list can sign in here with Google or an emailed link to add to it."
       : "Anyone with the link can read this tree. Family members on the editors list sign in under Settings, then The record, with Google or an emailed link; changes show up for everyone right away.";
@@ -608,12 +608,73 @@ function buildShare(keepFocus) {
 function accessBlock() {
   if (S.backend !== "firebase") return h("p", { class: "hint", text: "This copy is not connected to the shared record, so no one else can edit it." });
   if (!S.signedIn()) return h("div", {},
-    h("p", { class: "sh-line" }, h("strong", { text: "Family members on the editors list" }), " can sign in to add and correct entries."),
-    h("div", { class: "row" }, h("button", { type: "button", class: "btn quiet small", onclick: () => { closeShare(false); openSignIn(); } }, U.icon("people"), h("span", { text: "Sign in to edit or invite" }))));
-  if (!S.isAdmin) return h("p", { class: "sh-line" }, S.canWrite
-    ? `You can edit as ${S.account.email}. To bring someone else in as an editor, ask the owner to add their email address.`
-    : `You are signed in as ${S.account.email}, which can read but not edit. Ask the owner to add this email address.`);
-  return inviteBlock();
+    h("p", { class: "sh-line" }, h("strong", { text: "To help edit," }), S.hasJoinCode()
+      ? " sign in. You opened an invite link, so you can edit as soon as you are signed in."
+      : " sign in with Google or any email address, then ask to edit. If someone sent you an invite link, sign in after opening it and you can edit straight away."),
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn quiet small", onclick: () => { closeShare(false); openSignIn(); } }, U.icon("people"), h("span", { text: "Sign in" }))));
+  if (S.isAdmin) return h("div", {}, requestsBlock(), inviteLinkBlock(), inviteBlock());
+  if (S.canWrite) return h("p", { class: "sh-line" }, `You can edit as ${S.account.email}. To bring someone else in, send them this link: they can sign in and ask to edit, and the owner approves it with one tap.`);
+  return askBlock();
+}
+/* a signed-in reader asks to edit; the owner sees it in their Share panel */
+function askBlock() {
+  const r = S.myRequest;
+  if (r) return h("div", { class: "sh-done", role: "status" },
+    h("p", { text: `You asked to edit on ${dayText(r.at)}, signed in as ${S.account.email}. As soon as the owner approves, the edit buttons appear here by themselves.` }),
+    h("button", { type: "button", class: "plink", text: "Withdraw the request", onclick: async () => { try { await S.cancelRequest(); } catch (ex) { toast(S.why(ex)); } } }));
+  const note = h("input", { type: "text", id: "sh-ask-note", autocomplete: "off", maxlength: 300, placeholder: "Who you are, e.g. Gopal's son (optional)", "aria-label": "A note for the owner (optional)" });
+  const err = h("p", { class: "err", role: "alert" });
+  const ask = async () => {
+    err.textContent = ""; btn.disabled = true;
+    try { await S.requestAccess(note.value); toast("Request sent."); }
+    catch (ex) { err.textContent = S.why(ex); btn.disabled = false; }
+  };
+  note.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ask(); } });
+  const btn = h("button", { type: "button", class: "btn primary small", id: "sh-ask", onclick: ask }, h("span", { text: "Ask to edit" }));
+  return h("div", {},
+    h("p", { class: "sh-line", text: `You are signed in as ${S.account.email}, which can read the tree but not edit it yet.` }),
+    h("div", { class: "ed-add" }, note, err, h("div", { class: "row" }, btn)));
+}
+const dayText = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }); };
+/* the owner: people waiting for an answer */
+function requestsBlock() {
+  const list = S.requests || [];
+  if (!list.length) return null;
+  return h("div", { class: "sh-req" },
+    h("h4", { text: `Asking to edit · ${list.length}` }),
+    h("ul", { class: "ed-list" }, list.map(r => h("li", {},
+      h("span", { class: "ed-who" }, r.name ? h("strong", { text: r.name + " " }) : null, r.email,
+        r.note ? h("span", { class: "ed-tag", text: `· ${r.note}` }) : null,
+        h("span", { class: "ed-tag", text: dayText(r.at) })),
+      h("span", { class: "ed-acts" },
+        h("button", { type: "button", class: "btn primary small", text: "Approve", onclick: async e => {
+          e.currentTarget.disabled = true;
+          try { await S.approveRequest(r.email, r.name || r.note || ""); toast(`${r.email} can now edit.`); } catch (ex) { toast(S.why(ex)); e.currentTarget.disabled = false; }
+        } }),
+        h("button", { type: "button", class: "plink danger", text: "Decline", onclick: async () => {
+          try { await S.declineRequest(r.email); } catch (ex) { toast(S.why(ex)); }
+        } }))))));
+}
+/* the owner: one link that lets family members in without waiting */
+function inviteLinkBlock() {
+  const url = S.inviteUrl();
+  const head = h("h4", { text: "Invite link" });
+  if (!url) return h("div", {}, head,
+    h("p", { class: "hint", text: "Make a link that lets anyone who opens it and signs in edit straight away, with no approval needed. Share it only in family groups; you can switch it off at any time." }),
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn quiet small", id: "sh-mk-inv", onclick: async () => {
+      try { await S.makeInvite(); } catch (ex) { toast(S.why(ex)); }
+    } }, U.icon("link"), h("span", { text: "Make an invite link" }))));
+  const field = h("input", { type: "text", id: "sh-inv-url", readonly: true, value: url, "aria-label": "Invite link", onfocus: e => e.target.select() });
+  const msg = `You're invited to help with the ${U.anyT(C.family.title)}. Open this link and sign in with Google or your email, and you can add and correct entries:\n${url}`;
+  return h("div", {}, head,
+    h("p", { class: "hint", text: "Anyone who opens this and signs in can edit. Switch it off once everyone has joined, or make a new one to stop the old link working." }),
+    h("div", { class: "sh-link" }, field, h("button", { type: "button", class: "btn quiet", onclick: async () => {
+      toast(await copyText(url, field) ? "Invite link copied." : "Press Ctrl+C or ⌘C to copy.");
+    } }, U.icon("link"), h("span", { text: "Copy" }))),
+    h("div", { class: "sh-send" },
+      h("a", { class: "btn quiet small", href: `https://wa.me/?text=${encodeURIComponent(msg)}`, target: "_blank", rel: "noopener noreferrer" }, h("span", { text: "WhatsApp" })),
+      h("button", { type: "button", class: "plink", text: "New link", onclick: async () => { try { await S.makeInvite(); toast("New invite link made. The old one no longer works."); } catch (ex) { toast(S.why(ex)); } } }),
+      h("button", { type: "button", class: "plink danger", text: "Switch off", onclick: async () => { try { await S.stopInvite(); toast("Invite link switched off."); } catch (ex) { toast(S.why(ex)); } } })));
 }
 /* the owner invites editors from here; the app cannot send email itself, so it prepares one */
 let lastInvite = null;
@@ -636,7 +697,7 @@ function inviteBlock() {
     finally { btn.disabled = false; }
   };
   [emailIn, noteIn].forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); invite(); } }));
-  const btn = h("button", { type: "button", class: "btn quiet small", id: "sh-invite", onclick: invite }, U.icon("plus"), h("span", { text: "Invite to edit" }));
+  const btn = h("button", { type: "button", class: "btn quiet small", id: "sh-invite", onclick: invite }, U.icon("plus"), h("span", { text: "Add editor" }));
   const done = lastInvite ? h("div", { class: "sh-done", role: "status" },
     h("p", { text: `${lastInvite} can now edit. Send them the link and how to sign in:` }),
     h("div", { class: "row" },
@@ -653,7 +714,7 @@ function inviteBlock() {
         } })) : null);
   }));
   return h("div", { class: "sh-inv" },
-    h("h4", { text: "Invite someone to edit" }),
+    h("h4", { text: "Add an editor by email" }),
     h("p", { class: "hint", text: "Gmail addresses can sign in with Google; any other email gets a one-time sign-in link." }),
     h("div", { class: "ed-add" }, emailIn, noteIn, err, h("div", { class: "row" }, btn)),
     done,
@@ -767,6 +828,13 @@ function onStore(what) {
   if (what === "history") { P.refresh(); drawBelowSoon(); if (!$("#sharebox").hidden) buildShare(true); }
   if (what === "photo") P.refresh();
   if (what === "signed_in") toast("Signed in.");
+  if (what === "joined") toast("Welcome. You can now edit the family tree.");
+  if (what === "requests" || what === "mode") {
+    const b = $("#b-share"), n = S.isAdmin ? (S.requests || []).length : 0;
+    b.classList.toggle("has-dot", n > 0);
+    b.title = n ? `${U.plural(n, "person", "people")} asking to edit` : "Share the link, or invite someone to edit";
+    if (what === "requests" && !$("#sharebox").hidden) buildShare(true);
+  }
   if (what === "email_link") openSignIn();
   if (what === "notice" || what === "mode") showNotice();
 }

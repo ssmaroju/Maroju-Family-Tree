@@ -433,6 +433,11 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 .sh-done { margin: 10px 0 4px; padding: 12px 14px; border-radius: 10px; background: var(--wash); font-size: 14.5px; }
 .sh-done p { margin: 0 0 8px; }
 .sh-done a.btn { text-decoration: none; }
+.sh-req { margin: 0 0 12px; padding: 4px 14px 2px; border-radius: 12px; background: var(--wash); }
+.sh-req .ed-list li { align-items: center; }
+.sh-req .ed-acts { align-items: center; }
+#b-share { position: relative; }
+#b-share.has-dot::after { content: ""; position: absolute; top: 8px; right: 8px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--ground); }
 .set-rec label.btn { cursor: pointer; }
 
 /* ── below the tree ──────────────────────────────────────────────────── */

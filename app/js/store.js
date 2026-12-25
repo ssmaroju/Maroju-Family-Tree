@@ -23,6 +23,9 @@ const S = FT.store = {
   overrides: new Map(),    // person id -> saved record
   history: [],             // newest first
   editors: [],             // admin view of approved editor emails
+  requests: [],            // admin view of people asking to edit
+  invite: null,            // admin view of the invite link {code, active}
+  myRequest: null,         // a reader's own pending request
   me: null, isAdmin: false, canWrite: false, canUpload: false,
   account: null,           // signed-in Firebase user: { uid, email, name, photoURL, emailVerified }
   awaitingLinkEmail: false,
@@ -56,6 +59,21 @@ S.init = async () => {
 /* ═══════════════════════ Firebase: Auth + Cloud Firestore ═══════════════════════ */
 let fbApp = null, fbAuth = null, fbDb = null, authMod = null, fsMod = null;
 let editorUnsub = null, editorsListUnsub = null, activeBatch = null, pendingLinkHref = null;
+let requestsUnsub = null, myRequestUnsub = null, inviteUnsub = null, joinTried = false;
+const JOIN_KEY = "maroju-tree/join";
+
+/* an invite link carries ?join=CODE; keep the code until the visitor signs in
+   (localStorage, because an emailed sign-in link opens in a new tab) */
+(function keepJoinCode() {
+  try {
+    const u = new URL(window.location.href), code = u.searchParams.get("join");
+    if (!code) return;
+    if (/^[A-Za-z0-9_-]{16,64}$/.test(code)) U.store(JOIN_KEY, code);
+    u.searchParams.delete("join");
+    window.history.replaceState(null, "", u.pathname + (u.searchParams.toString() ? "?" + u.searchParams.toString() : "") + u.hash);
+  } catch (e) { /* ignore */ }
+})();
+S.hasJoinCode = () => !!U.load(JOIN_KEY, "");
 const photoCache = new Map(), photoPending = new Set();
 
 function cleanLinkUrl() {
@@ -173,6 +191,54 @@ async function initFirebase() {
 function stopRoleListeners() {
   if (editorUnsub) { try { editorUnsub(); } catch (e) {} editorUnsub = null; }
   if (editorsListUnsub) { try { editorsListUnsub(); } catch (e) {} editorsListUnsub = null; }
+  stopAdminExtras(); stopMyRequest();
+}
+function stopAdminExtras() {
+  if (requestsUnsub) { try { requestsUnsub(); } catch (e) {} requestsUnsub = null; }
+  if (inviteUnsub) { try { inviteUnsub(); } catch (e) {} inviteUnsub = null; }
+  S.requests = []; S.invite = null;
+}
+function stopMyRequest() {
+  if (myRequestUnsub) { try { myRequestUnsub(); } catch (e) {} myRequestUnsub = null; }
+  S.myRequest = null;
+}
+/* the owner's view: people asking to edit, and the current invite link */
+function startAdminExtras() {
+  if (!fbDb) return;
+  if (!requestsUnsub) requestsUnsub = fsMod.onSnapshot(fsMod.collection(fbDb, "requests"), snap => {
+    S.requests = snap.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    emit("requests");
+  }, () => {});
+  if (!inviteUnsub) inviteUnsub = fsMod.onSnapshot(fsMod.doc(fbDb, "meta", "invite"), snap => {
+    S.invite = snap.exists() ? snap.data() : null;
+    emit("requests");
+  }, () => {});
+}
+/* a signed-in reader: has this person already asked? */
+function startMyRequest(email) {
+  if (myRequestUnsub || !fbDb) return;
+  myRequestUnsub = fsMod.onSnapshot(fsMod.doc(fbDb, "requests", email), snap => {
+    S.myRequest = snap.exists() ? snap.data() : null;
+    emit("requests");
+  }, () => {});
+}
+/* signed in through an invite link: add yourself to the editors list */
+async function joinWithCode(email) {
+  const code = U.load(JOIN_KEY, "");
+  if (!code || joinTried) return;
+  joinTried = true;
+  try {
+    const now = new Date().toISOString();
+    await fsMod.setDoc(fsMod.doc(fbDb, "editors", email), { email, role: "editor", addedAt: now, addedBy: email, joinCode: code });
+    try { localStorage.removeItem(JOIN_KEY); } catch (e) {}
+    try { await fsMod.deleteDoc(fsMod.doc(fbDb, "requests", email)); } catch (e) {}
+    S.notice = ""; emit("joined");
+  } catch (e) {
+    console.warn("Invite link", e);
+    try { localStorage.removeItem(JOIN_KEY); } catch (ex) {}
+    S.notice = "That invite link is no longer active. Use Ask to edit under Share, or ask whoever sent it for a new one.";
+    emit("notice");
+  }
 }
 
 function startEditorsList() {
@@ -188,7 +254,7 @@ function startEditorsList() {
 function onFirebaseUser(user) {
   stopRoleListeners();
   if (!user || !user.email) {
-    S.account = null; S.me = null; S.isAdmin = false; S.canWrite = false; S.canUpload = false; S.editors = [];
+    S.account = null; S.me = null; S.isAdmin = false; S.canWrite = false; S.canUpload = false; S.editors = []; joinTried = false;
     emit("mode");
     return;
   }
@@ -201,7 +267,7 @@ function onFirebaseUser(user) {
 
   const isOwner = verified && !!S.ownerEmail && email === S.ownerEmail;
   S.isAdmin = isOwner; S.canWrite = isOwner; S.canUpload = isOwner;
-  if (isOwner) startEditorsList();
+  if (isOwner) { startEditorsList(); startAdminExtras(); }
   emit("mode");
 
   if (!verified || !fbDb) return;
@@ -212,8 +278,10 @@ function onFirebaseUser(user) {
     const write = admin || snap.exists();
     const changed = S.isAdmin !== admin || S.canWrite !== write;
     S.isAdmin = admin; S.canWrite = write; S.canUpload = write;
-    if (admin) startEditorsList();
-    else if (editorsListUnsub) { editorsListUnsub(); editorsListUnsub = null; S.editors = []; }
+    if (admin) { startEditorsList(); startAdminExtras(); }
+    else { if (editorsListUnsub) { editorsListUnsub(); editorsListUnsub = null; S.editors = []; } stopAdminExtras(); }
+    if (write) stopMyRequest();
+    else { startMyRequest(email); joinWithCode(email); }
     if (changed) emit("mode");
   }, () => {
     /* keep owner flags if reading editors doc fails */
@@ -285,6 +353,42 @@ S.addEditor = async (rawEmail, rawNote) => {
   if (note) doc.note = note;
   await fsMod.setDoc(fsMod.doc(fbDb, "editors", email), doc);
   return email;
+};
+
+/* self-service: ask to edit, and the owner's answers */
+S.requestAccess = async rawNote => {
+  if (!fbDb || !S.account) throw fail("Sign in first.", { code: "permission-denied" });
+  const doc = { email: S.account.email, name: String(S.account.name || "").slice(0, 200), at: new Date().toISOString() };
+  const note = String(rawNote || "").trim().slice(0, 300);
+  if (note) doc.note = note;
+  await fsMod.setDoc(fsMod.doc(fbDb, "requests", S.account.email), doc);
+};
+S.cancelRequest = async () => {
+  if (!fbDb || !S.account) return;
+  await fsMod.deleteDoc(fsMod.doc(fbDb, "requests", S.account.email));
+};
+S.approveRequest = async (email, name) => {
+  await S.addEditor(email, name);
+  try { await fsMod.deleteDoc(fsMod.doc(fbDb, "requests", email)); } catch (e) {}
+};
+S.declineRequest = async email => {
+  if (!fbDb || !S.isAdmin) throw fail("permission denied", { code: "permission-denied" });
+  await fsMod.deleteDoc(fsMod.doc(fbDb, "requests", email));
+};
+/* the owner's invite link: whoever signs in through it may edit */
+S.makeInvite = async () => {
+  if (!fbDb || !S.isAdmin) throw fail("permission denied", { code: "permission-denied" });
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  const code = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await fsMod.setDoc(fsMod.doc(fbDb, "meta", "invite"), { code, active: true, createdAt: new Date().toISOString(), createdBy: S.account.email });
+};
+S.stopInvite = async () => {
+  if (!fbDb || !S.isAdmin) throw fail("permission denied", { code: "permission-denied" });
+  await fsMod.deleteDoc(fsMod.doc(fbDb, "meta", "invite"));
+};
+S.inviteUrl = () => {
+  if (!S.invite || !S.invite.active) return "";
+  return location.origin + location.pathname.replace(/index\.html$/, "") + "?join=" + encodeURIComponent(S.invite.code);
 };
 
 S.removeEditor = async rawEmail => {
