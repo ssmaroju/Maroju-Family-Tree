@@ -9,10 +9,11 @@ const VIEWS = ["tree", "fan", "list"];
 const SIZES = [[1, "Normal"], [1.15, "Larger"], [1.3, "Largest"]];
 
 function loadSettings() {
-  const s = Object.assign({}, C.defaults, { mode: "auto" }, U.load(SKEY, {}));
+  const s = Object.assign({}, C.defaults, { symbol: "te", mode: "auto" }, U.load(SKEY, {}));
   if (!C.themes[s.theme]) s.theme = C.defaults.theme;
   if (!C.lines[s.lines]) s.lines = "branch";
   if (s.names !== "both" && !U.langs.includes(s.names)) s.names = U.primary;
+  if (!["te", "en"].includes(s.symbol)) s.symbol = C.defaults.symbol || "te";
   if (!["auto", "light", "dark"].includes(s.mode)) s.mode = "auto";
   s.textSize = U.clamp(+s.textSize || 1, 1, 1.3);
   return s;
@@ -59,6 +60,46 @@ function applyTheme() {
   const root = document.documentElement;
   if (app.settings.mode === "auto") root.removeAttribute("data-mode"); else root.dataset.mode = app.settings.mode;
   root.dataset.palette = app.settings.theme;
+  applyEmblem();
+}
+function symbolGlyph(code) {
+  const sym = (C.family && C.family.symbol) || {};
+  if (code === "en") return sym.en || (U.T(C.family.surname, "en") || "M").slice(0, 1).toUpperCase();
+  return sym.te || "మా";
+}
+function applyEmblem() {
+  const code = app.settings.symbol === "en" ? "en" : "te";
+  const glyph = symbolGlyph(code);
+  const el = $("#emblem");
+  if (el) {
+    el.textContent = glyph;
+    el.lang = code;
+    const other = symbolGlyph(code === "te" ? "en" : "te");
+    el.title = `Family symbol: ${glyph} (click to switch to ${other})`;
+    el.setAttribute("aria-label", `Family symbol: ${glyph} (click to switch to ${other})`);
+  }
+  const t = C.themes[app.settings.theme] || C.themes[C.defaults.theme];
+  const v = isDark() ? t.dark : t.light;
+  const band = U.css(isDark() ? v.accent : v.accentText);
+  const onBand = U.css(isDark() ? v.ground : v.sheet);
+  try {
+    const c = document.createElement("canvas"); c.width = 64; c.height = 64;
+    const g = c.getContext("2d");
+    const rr = (x, y, w, h, r) => {
+      g.beginPath();
+      g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+      g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+    };
+    rr(2, 2, 60, 60, 15); g.fillStyle = band; g.fill();
+    rr(6.5, 6.5, 51, 51, 11.5); g.strokeStyle = onBand; g.globalAlpha = 0.42; g.lineWidth = 1.8; g.stroke();
+    g.globalAlpha = 1; g.fillStyle = onBand; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = code === "te" ? `700 28px ${C.fonts.serif}` : `700 35px ${C.fonts.serif}`;
+    g.fillText(glyph, 32, code === "te" ? 34.5 : 33.5);
+    const uri = c.toDataURL("image/png");
+    const fav = $("#favicon"), appIcon = $("#apple-icon");
+    if (fav) { fav.type = "image/png"; fav.href = uri; }
+    if (appIcon) appIcon.href = uri;
+  } catch (e) { /* static favicon.svg stays in place */ }
 }
 function themeColours() {
   const t = C.themes[app.settings.theme] || C.themes[C.defaults.theme], v = isDark() ? t.dark : t.light;
@@ -248,7 +289,7 @@ function showNotice() { const n = $("#notice"); n.textContent = S.notice || ""; 
 /* ── settings ──────────────────────────────────────────────────────────── */
 function setSetting(key, val) {
   app.settings[key] = val; keepSettings();
-  if (key === "theme" || key === "mode") applyTheme();
+  if (key === "theme" || key === "mode" || key === "symbol") applyTheme();
   app.index = null;
   const relayout = ["names", "spouses", "lifespans", "textSize"].includes(key);
   app.view.render(relayout ? { animate: true } : { restyle: true });
@@ -301,7 +342,9 @@ function buildSettings(keepFocus) {
     h("div", { class: "set-top" }, h("h2", { id: "set-title", text: "Settings" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Close settings", title: "Close", onclick: () => closeSettings() }, U.icon("close"))),
     h("section", { class: "set-sec" }, h("h3", { text: "Colours" }), themes, seg("mode", "Light or dark", [["auto", "As the device"], ["light", "Light"], ["dark", "Dark"]], st.mode, v => setSetting("mode", v))),
     h("section", { class: "set-sec" }, h("h3", { text: "Lines" }), lines, h("p", { class: "hint", text: (C.lines[st.lines] || {}).note || "" }), toggleRow("lineColours", "A colour for each family line")),
-    h("section", { class: "set-sec" }, h("h3", { text: "Names" }), U.langs.length > 1 ? seg("names", "Show names in", langs, st.names, v => setSetting("names", v)) : null,
+    h("section", { class: "set-sec" }, h("h3", { text: "Names" }),
+      seg("symbol", "Family symbol & tab icon", [["te", `${symbolGlyph("te")} (Telugu)`], ["en", symbolGlyph("en")]], st.symbol || "te", v => setSetting("symbol", v)),
+      U.langs.length > 1 ? seg("names", "Show names in", langs, st.names, v => setSetting("names", v)) : null,
       toggleRow("spouses", "Husbands and wives beside each person"), toggleRow("lifespans", "Years of birth and death"),
       seg("size", "Text size", SIZES, st.textSize, v => setSetting("textSize", +v))),
     h("section", { class: "set-sec" }, h("h3", { text: "Branches" }), folds),
@@ -495,6 +538,11 @@ function setupHeader() {
   $(".t-main").textContent = U.T(C.family.title, lang) || U.anyT(C.family.title);
   const alt = U.langs.filter(l => l !== lang).map(l => U.T(C.family.title, l)).find(Boolean);
   const ta = $(".t-alt"); if (alt) { ta.textContent = alt; ta.lang = U.langs.find(l => U.T(C.family.title, l) === alt); } else ta.remove();
+  const emb = $("#emblem");
+  if (emb) emb.addEventListener("click", () => {
+    const next = app.settings.symbol === "en" ? "te" : "en";
+    setSetting("symbol", next);
+  });
   document.title = U.anyT(C.family.title);
   $$("[data-icon]").forEach(b => b.prepend(U.icon(b.dataset.icon)));
   combo($("#q"), $("#results"), p => { select(p.id, { from: "search" }); if (!wide()) $("#q").blur(); });
@@ -587,7 +635,7 @@ function start(hot) {
   window.addEventListener("hashchange", readHash);
   window.addEventListener("resize", U.debounce(() => { sizeChanged(); if (app.viewName === "fan") app.view.render(); }, 150));
   new ResizeObserver(() => sizeChanged()).observe($("#top"));
-  const followDevice = () => { if (app.settings.mode === "auto") { app.view.render({ restyle: true }); if (!$("#settings").hidden) buildSettings(true); PR.refresh(); } };
+  const followDevice = () => { if (app.settings.mode === "auto") { applyEmblem(); app.view.render({ restyle: true }); if (!$("#settings").hidden) buildSettings(true); PR.refresh(); } };
   darkQuery.addEventListener("change", followDevice);
   new MutationObserver(followDevice).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   if (window.claude && window.claude.hot && typeof window.claude.hot.snapshot === "function") window.claude.hot.snapshot(snapshot);
@@ -595,6 +643,7 @@ function start(hot) {
   S.init().catch(e => { console.error(e); S.notice = "The shared record could not be reached."; showNotice(); });
   loadFonts().then(() => {
     U.resetMeasure();
+    applyEmblem();
     /* names were first measured in a stand-in font; measure again, and fit again if nobody has moved the view yet */
     if (!app.view.touched && !hot.scale && app.viewName !== "list") app.view.first = true;
     app.view.render({ restyle: true });

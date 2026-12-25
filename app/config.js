@@ -17,6 +17,7 @@ window.TREE_CONFIG = {
   family: {
     title:   { en: "Maroju family tree", te: "మారోజు వంశ వృక్షం" },
     surname: { en: "Maroju", te: "మారోజు" },
+    symbol:  { te: "మా", en: "M" },  // header seal & browser tab favicon
     intro:   { en: "The descendants of Somanna of Regulavalasa, physician and philanthropist, as Maroju Suryanarayana told it to the family." },
     narrator: "r.1.0.0.0.3"          // the person credited as the source; an id from data.js
   },
@@ -32,6 +33,7 @@ window.TREE_CONFIG = {
   defaults: {
     theme: "heritage",     // a key of `themes` below ("heritage", "neeli", "ledger", "kagitham")
     view: "list",          // list (Register), tree or fan
+    symbol: "te",          // "te" (Telugu మా) or "en" (M) for the family crest & favicon
     lines: "branch",       // a key of `lines` below
     names: "en",           // a language code, or "both"
     spouses: true,         // show husbands and wives beside each person
