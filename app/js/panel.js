@@ -153,14 +153,24 @@ function anecdoteEl(a) {
     texts(a.text).map(([l, t], i) => h("p", { lang: l, class: i ? "alt" : "", text: t })),
     U.hasT(a.by) ? h("p", { class: "by", text: `Told by ${U.Tf(a.by, lang)}` }) : null);
 }
+const spouseWord = sex => sex === "M" ? "wife" : sex === "F" ? "husband" : "husband or wife";
+const spouseHeading = p => p.partner ? (p.partner.sex === "F" ? "Wife" : "Husband")
+  : p.spouses.length > 1 ? (p.sex === "M" ? "Wives" : p.sex === "F" ? "Husbands" : "Husbands or wives")
+  : (p.sex === "M" ? "Wife" : p.sex === "F" ? "Husband" : "Husband or wife");
+
+function addItems(p, run) {
+  const go = run || (kind => P.edit(null, kind, p.id));
+  const items = [];
+  if (!p.partner) items.push([`Add ${spouseWord(p.sex)}`, () => go("spouse")]);
+  items.push(["Add child", () => go("child")]);
+  if (!p.partner && p.parentP) items.push(["Add sibling", () => go("sibling")]);
+  if (!p.partner && !p.parentP) items.push(["Add parent", () => go("parent")]);
+  return items;
+}
+
 function addRow(p) {
-  const row = h("p", { class: "p-add" }, h("span", { text: "Add " }));
-  const items = [["a child", () => P.edit(null, "child", p.id)]];
-  if (!p.partner) items.push(["a husband or wife", () => P.edit(null, "spouse", p.id)]);
-  if (!p.partner && p.parentP) items.push(["a brother or sister", () => P.edit(null, "sibling", p.id)]);
-  if (!p.partner && !p.parentP) items.push(["a parent", () => P.edit(null, "parent", p.id)]);
-  items.forEach(([t, f], i) => { if (i) row.append(h("span", { class: "sep", text: " · " })); row.append(h("button", { type: "button", class: "plink", onclick: f, text: t })); });
-  return row;
+  return h("div", { class: "p-add-bar", role: "group", "aria-label": "Add family members" },
+    addItems(p).map(([label, onclick]) => h("button", { type: "button", class: "btn small add-rel", onclick }, U.icon("plus"), h("span", { text: label }))));
 }
 /* a short form right on the page, for a saying or a memory, without opening the full editor */
 function quick(p, kind) {
@@ -192,17 +202,22 @@ function quick(p, kind) {
     h("div", { class: "row" }, btn("Save", save, "primary"), btn("Cancel", () => { cur.quick = null; render(); }, "quiet")));
 }
 function familySec(p) {
-  const model = A.model, chips = (title, list) => list.length ? h("div", { class: "p-fam" }, h("h4", { text: title }), h("div", { class: "chips" }, list.map(q => link(q)))) : null;
+  const model = A.model, canAdd = S.editable();
+  const addChip = (label, kind) => canAdd ? h("button", { type: "button", class: "plink add-chip", onclick: () => P.edit(null, kind, p.id) }, U.icon("plus"), h("span", { text: label })) : null;
+  const chips = (title, list, extra) => (list.length || extra)
+    ? h("div", { class: "p-fam" }, h("h4", { text: title }), h("div", { class: "chips" }, list.map(q => link(q)), extra))
+    : null;
   const anchor = M.anchor(p);
   const parents = p.partner ? [] : [p.parentP, p.parentP && M.otherParent(model, p)].filter(Boolean);
   const kids = p.partner ? M.childrenOfSpouse(model, p) : p.kids;
   const sibs = !p.partner && p.parentP ? p.parentP.kids.filter(k => k !== p) : [];
+  const spouses = p.partner ? [p.partner] : p.spouses;
   return section("Family",
     chips("Line of descent", M.chain(model, anchor.id).slice(0, -1).concat(p.partner ? [anchor] : [])),
-    chips("Parents", parents),
-    chips(p.partner ? "Husband or wife" : p.spouses.length > 1 ? "Husbands or wives" : "Husband or wife", p.partner ? [p.partner] : p.spouses),
-    chips(`Children · ${kids.length}`, kids),
-    chips(`Brothers and sisters · ${sibs.length}`, sibs));
+    chips("Parents", parents, !p.partner && !p.parentP ? addChip("Add parent", "parent") : null),
+    chips(spouseHeading(p), spouses, !p.partner ? addChip(`Add ${spouseWord(p.sex)}`, "spouse") : null),
+    chips(kids.length ? `Children · ${kids.length}` : "Children", kids, addChip("Add child", "child")),
+    chips(sibs.length ? `Brothers and sisters · ${sibs.length}` : "Brothers and sisters", sibs, !p.partner && p.parentP ? addChip("Add sibling", "sibling") : null));
 }
 function recordSec(p) {
   const entries = S.history.filter(e => e.pid === p.id);
@@ -306,6 +321,26 @@ function editor(p) {
   const sexes = kind === "spouse" || (kind === "edit" && p.partner) ? [["F", "Woman"], ["M", "Man"]] : kind === "parent" ? [["M", "Father"], ["F", "Mother"]] : [["M", "Son"], ["F", "Daughter"]];
   fs1.append(choice("sex", sexes, d.sex || "M", v => { d.sex = v; }));
   form.append(fs1);
+
+  if (kind === "edit") {
+    const jumpToAdd = nextKind => {
+      if (dirty()) save(false, nextKind);
+      else { cur = { mode: "view", id: p.id }; P.edit(null, nextKind, p.id); }
+    };
+    const kids = p.partner ? M.childrenOfSpouse(model, p) : p.kids;
+    const spouses = p.partner ? [p.partner] : p.spouses;
+    const summaryBits = [];
+    if (spouses.length) summaryBits.push(`${spouseHeading(p)}: ${spouses.map(s => M.name(s, lang)).join(", ")}`);
+    if (kids.length) summaryBits.push(`Children: ${kids.map(k => M.name(k, lang)).join(", ")}`);
+    const fsFam = fieldset("Family members");
+    fsFam.append(h("div", { class: "f-fam" },
+      summaryBits.length ? h("p", { class: "f-fam-now", text: summaryBits.join(" · ") }) : null,
+      h("p", { class: "hint", text: dirty() ? "Add a spouse, child or sibling next — your changes here will be saved automatically first." : "Add a spouse, child or sibling connected to this person:" }),
+      h("div", { class: "p-add-bar" },
+        addItems(Object.assign({}, p, { sex: d.sex || p.sex }), jumpToAdd).map(([label, onclick]) =>
+          h("button", { type: "button", class: "btn small add-rel", onclick }, U.icon("plus"), h("span", { text: label }))))));
+    form.append(fsFam);
+  }
 
   if ((kind === "edit" && p.partner) || kind === "spouse") {
     const fsO = fieldset("Born into");
@@ -503,7 +538,7 @@ function tidy(d) {
   }
   return out;
 }
-async function save(force) {
+async function save(force, nextKind) {
   const err = body.querySelector("#f-err");
   const say = m => { if (err) err.textContent = m; };
   const kind = cur.kind, model = A.model;
@@ -520,6 +555,12 @@ async function save(force) {
       const next = Object.assign({}, rec, { parent: p.parent, spouseOf: p.spouseOf, order: p.order });
       if (p.placeholder && !U.hasT(rec.given)) next.placeholder = true;
       await S.batch(() => commitEdit(p, next));
+      if (nextKind) {
+        A.toast("Saved.");
+        cur = { mode: "view", id: p.id };
+        P.edit(null, nextKind, p.id);
+        return;
+      }
       cur = { mode: "view", id: p.id }; A.toast("Saved."); render(true); A.saved(p.id);
     } else {
       const of = model.get(cur.of), now = new Date().toISOString(), me = S.me, id = S.newId();

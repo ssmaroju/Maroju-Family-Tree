@@ -231,6 +231,15 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 .p-add { margin: 12px 0 0; font-size: 15px; color: var(--muted); line-height: 1.7; }
 .p-add .plink { color: var(--ink); }
 .p-add .sep { color: var(--faint); }
+.p-add-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.btn.add-rel {
+  min-height: 40px; padding: 0 14px; border-radius: 999px;
+  background: var(--field); color: var(--ink);
+  border: 1px solid color-mix(in oklch, var(--accent) 42%, var(--rule));
+  box-shadow: 0 1px 2px color-mix(in oklch, var(--ink) 8%, transparent);
+}
+.btn.add-rel .icon { width: 16px; height: 16px; color: var(--accent-text); stroke-width: 2; }
+.btn.add-rel:hover { background: var(--wash); border-color: var(--accent); color: var(--accent-text); }
 .p-text { margin: 14px 0 0; line-height: 1.6; }
 .p-text.lead { font: 400 18px/1.62 var(--serif); margin-top: 22px; }
 .p-text.alt, .p-quote .alt, .p-memory .alt { color: var(--muted); }
@@ -266,6 +275,21 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
   font: 500 16px/1.2 var(--serif);
 }
 .chips .plink:hover { border-color: var(--accent); }
+.chips .plink.add-chip {
+  gap: 6px; font: 500 14.5px/1.2 var(--sans); color: var(--accent-text);
+  border-style: dashed; border-color: color-mix(in oklch, var(--accent) 45%, var(--rule));
+  background: transparent;
+}
+.chips .plink.add-chip .icon { width: 15px; height: 15px; stroke-width: 2; }
+.chips .plink.add-chip:hover { background: var(--wash); border-style: solid; border-color: var(--accent); }
+.f-fam {
+  padding: 12px 14px 14px; border-radius: 11px;
+  background: color-mix(in oklch, var(--wash) 45%, var(--sheet));
+  border: 1px solid var(--rule);
+}
+.f-fam .hint { margin-top: 0; }
+.f-fam .p-add-bar { margin-top: 10px; }
+.f-fam-now { margin: 0 0 6px; font: 500 15.5px/1.4 var(--serif); color: var(--ink); }
 .p-record { font-size: 14.5px; color: var(--muted); }
 .p-stamp { margin: 0 0 6px; }
 .p-hist { list-style: none; margin: 0; padding: 0; }
