@@ -116,7 +116,7 @@ function view(p) {
   if (p.photo) body.append(h("img", { class: "p-photo", src: S.photoUrl(p.photo), alt: `Photograph of ${M.name(p, lang)}`, loading: "lazy" }));
   const name = h("h2", { class: "p-name", id: "p-name", tabindex: "-1", text: M.name(p, lang) });
   body.append(name);
-  for (const l of U.langs) { const alt = M.nameIn(p, l); if (alt && alt !== M.name(p, lang)) body.append(h("p", { class: "p-alt", lang: l, text: alt })); }
+  if (A.settings.names === "both") for (const l of U.langs) { const alt = M.nameIn(p, l); if (alt && alt !== M.name(p, lang)) body.append(h("p", { class: "p-alt", lang: l, text: alt })); }
   const full = M.fullName(p, lang), aka = U.Tf(p.knownAs, lang);
   const sub = [full && full !== M.name(p, lang) && !M.name(p, lang).startsWith(full) ? full : "", aka && !M.name(p, lang).includes(aka) ? `known as ${aka}` : "", M.lifespan(p)].filter(Boolean);
   if (sub.length) body.append(h("p", { class: "p-sub", text: sub.join(" · ") }));

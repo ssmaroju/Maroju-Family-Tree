@@ -10,9 +10,13 @@ const SIZES = [[1, "Normal"], [1.15, "Larger"], [1.3, "Largest"]];
 
 function loadSettings() {
   const saved = U.load(SKEY, {});
-  /* M is the default symbol; a choice someone made themselves (symbolChosen) is kept */
+  /* language follows the device until someone picks one in Settings (namesChosen);
+     the family symbol follows the language until someone picks one (symbolChosen) */
+  if (!saved.namesChosen) delete saved.names;
   if (!saved.symbolChosen) delete saved.symbol;
-  const s = Object.assign({}, C.defaults, { symbol: "en", mode: "auto" }, saved);
+  const s = Object.assign({}, C.defaults, { mode: "auto" }, saved);
+  if (!saved.namesChosen) s.names = deviceLang();
+  if (!saved.symbolChosen) s.symbol = s.names === "te" ? "te" : "en";
   if (!C.themes[s.theme]) s.theme = C.defaults.theme;
   if (!C.lines[s.lines]) s.lines = "branch";
   if (s.names !== "both" && !U.langs.includes(s.names)) s.names = U.primary;
@@ -22,6 +26,13 @@ function loadSettings() {
   return s;
 }
 const keepSettings = () => U.store(SKEY, app.settings);
+/* Telugu when the phone or computer is set to Telugu, otherwise the tree's first language */
+function deviceLang() {
+  const prefs = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""]).map(l => String(l).toLowerCase().split("-")[0]);
+  const first = prefs.find(l => U.langs.includes(l));
+  return first || U.primary;
+}
+const showBoth = () => app.settings.names === "both";
 const wide = () => window.innerWidth >= 740;
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 /* on claude.ai the viewer may set data-theme="dark" or "light" on the page; "as the device" follows it */
@@ -214,7 +225,7 @@ function combo(input, list, onPick) {
     if (!q) { close(); return; }
     const lang = app.lang();
     list.replaceChildren(...(hits.length ? hits.map((p, i) => {
-      const alt = U.langs.filter(l => l !== lang).map(l => M.nameIn(p, l)).find(Boolean);
+      const alt = showBoth() ? U.langs.filter(l => l !== lang).map(l => M.nameIn(p, l)).find(Boolean) : null;
       return h("li", { role: "option", id: `${list.id}-${i}`, "data-i": i, "aria-selected": String(i === active), class: i === active ? "on" : "" },
         h("span", { class: "r-name", text: M.name(p, lang) }), alt ? h("span", { class: "r-alt", text: alt }) : null, h("span", { class: "r-ctx", text: context(p) }));
     }) : [h("li", { class: "r-none", role: "option", "aria-disabled": "true", text: "Nobody by that name yet." })]));
@@ -291,7 +302,11 @@ function showNotice() { const n = $("#notice"); n.textContent = S.notice || ""; 
 
 /* ── settings ──────────────────────────────────────────────────────────── */
 function setSetting(key, val) {
-  app.settings[key] = val; keepSettings();
+  app.settings[key] = val;
+  /* until someone picks a symbol, it follows the language */
+  if (key === "names" && !app.settings.symbolChosen) { app.settings.symbol = val === "te" ? "te" : "en"; applyTheme(); }
+  if (key === "names") applyTitle();
+  keepSettings();
   if (key === "theme" || key === "mode" || key === "symbol") applyTheme();
   app.index = null;
   const relayout = ["names", "spouses", "lifespans", "textSize"].includes(key);
@@ -347,7 +362,7 @@ function buildSettings(keepFocus) {
     h("section", { class: "set-sec" }, h("h3", { text: "Lines" }), lines, h("p", { class: "hint", text: (C.lines[st.lines] || {}).note || "" }), toggleRow("lineColours", "A colour for each family line")),
     h("section", { class: "set-sec" }, h("h3", { text: "Names" }),
       seg("symbol", "Family symbol and tab icon", [["en", `${symbolGlyph("en")} (English)`], ["te", `${symbolGlyph("te")} (Telugu)`]], st.symbol || "en", v => { app.settings.symbolChosen = true; setSetting("symbol", v); }),
-      U.langs.length > 1 ? seg("names", "Show names in", langs, st.names, v => setSetting("names", v)) : null,
+      U.langs.length > 1 ? seg("names", "Language for names and stories", langs, st.names, v => { app.settings.namesChosen = true; setSetting("names", v); }) : null,
       toggleRow("spouses", "Husbands and wives beside each person"), toggleRow("lifespans", "Years of birth and death"),
       seg("size", "Text size", SIZES, st.textSize, v => setSetting("textSize", +v))),
     h("section", { class: "set-sec" }, h("h3", { text: "Branches" }), folds),
@@ -743,18 +758,24 @@ function contributorsBlock() {
 }
 
 /* ── the header ────────────────────────────────────────────────────────── */
+/* the family's name in the chosen language; the other language only when showing both */
+function applyTitle() {
+  const lang = app.lang(), main = $(".t-main"), ta = $(".t-alt");
+  main.textContent = U.T(C.family.title, lang) || U.anyT(C.family.title);
+  main.lang = U.T(C.family.title, lang) ? lang : U.primary;
+  const altLang = showBoth() ? U.langs.find(l => l !== lang && U.T(C.family.title, l)) : null;
+  ta.hidden = !altLang;
+  if (altLang) { ta.textContent = U.T(C.family.title, altLang); ta.lang = altLang; }
+  document.title = U.T(C.family.title, lang) || U.anyT(C.family.title);
+}
 function setupHeader() {
-  const lang = U.primary;
-  $(".t-main").textContent = U.T(C.family.title, lang) || U.anyT(C.family.title);
-  const alt = U.langs.filter(l => l !== lang).map(l => U.T(C.family.title, l)).find(Boolean);
-  const ta = $(".t-alt"); if (alt) { ta.textContent = alt; ta.lang = U.langs.find(l => U.T(C.family.title, l) === alt); } else ta.remove();
+  applyTitle();
   const emb = $("#emblem");
   if (emb) emb.addEventListener("click", () => {
     const next = app.settings.symbol === "en" ? "te" : "en";
     app.settings.symbolChosen = true;
     setSetting("symbol", next);
   });
-  document.title = U.anyT(C.family.title);
   $$("[data-icon]").forEach(b => b.prepend(U.icon(b.dataset.icon)));
   combo($("#q"), $("#results"), p => { select(p.id, { from: "search" }); if (!wide()) $("#q").blur(); });
   $("#q").addEventListener("blur", () => { if (pendingTrace) setTimeout(() => { if (document.activeElement !== $("#q")) { pendingTrace = false; resetSearchHint(); } }, 200); });
