@@ -1,0 +1,427 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Maroju Family Tree (maroju-family-tree-c5788)
+// ===============================================================
+//
+// Access Model:
+//   - Public Read for genealogy data (/people, /history, and individual /photos/{photoId} via get).
+//   - Privacy-preserving Editor Allowlist (/editors/{email}):
+//       * Bootstrap owner/admin: "ssmaroju@gmail.com" (immutable owner access).
+//       * Individual users with verified email can ONLY `get` their own /editors/{email} doc.
+//       * Only admins can `list`, `create`, `update`, or `delete` /editors/{email} docs.
+//   - Allowlist-only Writes:
+//       * Only verified editors (`isEditor()`) can write to /people, create /history entries,
+//         or upload/list /photos.
+//       * Hard deletes and updates to append-only /history and /photos are restricted to `isAdmin()`.
+//
+// Collection: editors
+// Document ID: {email} (lowercase email address, 3..254 chars)
+// Fields:
+//   - email: string (required, immutable, must match {email} in lowercase, 3..254 chars)
+//   - role: string (required, enum: ["editor", "admin"])
+//   - note: string | null (optional, <= 200 chars)
+//   - addedAt: string (required, ISO-8601 timestamp string, 10..40 chars)
+//   - addedBy: string (required, actor identifier/email, 1..254 chars)
+//
+// Collection: people
+// Document ID: {personId} (1..128 chars, e.g. "r.1.0.0.0.3" or generated uid)
+// Fields:
+//   - v: int (required, must equal 2)
+//   - updatedAt: string (required, ISO-8601 timestamp string, 10..40 chars)
+//   - updatedBy: string (required, actor email/id, 1..254 chars)
+//   - updatedByName: string | null (optional, <= 254 chars)
+//   - createdAt: string | null (optional, <= 40 chars)
+//   - createdBy: string | null (optional, <= 254 chars)
+//   - name, given, family, knownAs: string | map | null (optional, <= 300 chars per language)
+//   - occupation: string | map | null (optional, <= 500 chars per language)
+//   - story, cv: string | map | null (optional, <= 25000 chars per language)
+//   - sex: "M" | "F" | null (optional)
+//   - placeholder, deleted: bool | null (optional)
+//   - order: number | null (optional, -1000000..1000000)
+//   - parent, spouseOf, otherParent: string | null (optional, <= 128 chars)
+//   - photo: string | null (optional, photo reference ID or URL, <= 500 chars)
+//   - born, died, married: map | null (optional, <= 5 keys; optional `date` must match YYYY, YYYY-MM, or YYYY-MM-DD)
+//   - origin: map | null (optional, <= 5 keys)
+//   - accomplishments, quotes, anecdotes, links: list<map> | null (optional, <= 200 items)
+//
+// Collection: history
+// Document ID: {entryId} (1..128 chars)
+// Fields:
+//   - pid: string (required, personId or "" for bulk import, <= 128 chars)
+//   - at: string (required, ISO-8601 timestamp string, 10..40 chars)
+//   - by: string (required, actor email/id, 1..254 chars)
+//   - byName: string | null (optional, <= 200 chars)
+//   - action: string (required, enum: ["add", "edit", "import"])
+//   - summary: string (required, <= 500 chars)
+//   - name: string (required, <= 300 chars)
+//   - before: map | null (optional, snapshot prior to edit, <= 30 keys)
+//   - after: map | null (optional, snapshot after edit, <= 30 keys)
+//
+// Collection: photos
+// Document ID: {photoId} (1..128 chars)
+// Fields:
+//   - dataUrl: string (required, base64 data URI matching mime prefix, 30..800000 chars)
+//   - mime: string (required, enum: ["image/jpeg", "image/png", "image/webp"])
+//   - size: int (required, byte size, 1..600000)
+//   - width: int (optional, pixel width, 1..4096)
+//   - height: int (optional, pixel height, 1..4096)
+//   - createdAt: string (required, ISO-8601 timestamp string, 10..40 chars)
+//   - createdBy: string (required, actor email/id, 1..254 chars)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Basic authentication check
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Require authenticated user with a verified email address
+    // (Google Sign-In and Firebase Email Link both set email_verified == true;
+    // requiring this blocks unverified email/password spoofing.)
+    function isVerifiedUser() {
+      return isAuthenticated()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    // Normalized lowercase email of the signed-in user
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    // Admin check: bootstrap owner OR listed in /editors/{email} with role == "admin"
+    function isAdmin() {
+      return isVerifiedUser() && (
+        userEmail() == "ssmaroju@gmail.com" ||
+        (
+          exists(/databases/$(database)/documents/editors/$(userEmail())) &&
+          get(/databases/$(database)/documents/editors/$(userEmail())).data.get("role", "editor") == "admin"
+        )
+      );
+    }
+
+    // Editor check: bootstrap owner OR listed in /editors/{email}
+    function isEditor() {
+      return isVerifiedUser() && (
+        userEmail() == "ssmaroju@gmail.com" ||
+        exists(/databases/$(database)/documents/editors/$(userEmail()))
+      );
+    }
+
+    // Strict schema key allowlist check
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Required fields check
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Email format validation (safe bounded pattern, no catastrophic backtracking)
+    function isValidEmail(emailStr) {
+      return emailStr is string
+        && emailStr.size() >= 3
+        && emailStr.size() <= 254
+        && emailStr == emailStr.lower()
+        && emailStr.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    }
+
+    // Optional nullable string with max length
+    function isValidNullableString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Multilingual text value: null (cleared diff field), plain string, or language map (e.g. {"en": "...", "te": "..."})
+    function isValidLangText(val, maxLen) {
+      return val == null
+        || (val is string && val.size() <= maxLen)
+        || (
+          val is map
+          && val.keys().size() <= 10
+          && (!("en" in val) || (val.en is string && val.en.size() <= maxLen))
+          && (!("te" in val) || (val.te is string && val.te.size() <= maxLen))
+          && (!("hi" in val) || (val.hi is string && val.hi.size() <= maxLen))
+        );
+    }
+
+    function isValidLangField(data, field, maxLen) {
+      return !(field in data) || isValidLangText(data[field], maxLen);
+    }
+
+    // Canonical date string (YYYY, YYYY-MM, or YYYY-MM-DD) or null
+    function isValidCanonicalDate(val) {
+      return val == null
+        || (
+          val is string
+          && val.size() >= 4
+          && val.size() <= 10
+          && val.matches("^\\d{4}(-\\d{2}(-\\d{2})?)?$")
+        );
+    }
+
+    // Life event / origin map (born, died, married, origin): absent, null, or bounded map
+    function isValidLifeMapField(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || (
+          data[field] is map
+          && data[field].keys().size() <= 5
+          && (!("date" in data[field]) || (field in ["born", "died", "married"] && isValidCanonicalDate(data[field].date)))
+          && (!("place" in data[field]) || isValidLangText(data[field].place, 300))
+          && (!("family" in data[field]) || isValidLangText(data[field].family, 300))
+        );
+    }
+
+    // Repeatable item list (accomplishments, quotes, anecdotes, links): absent, null, or bounded list of maps
+    function isValidItemListField(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || (
+          data[field] is list
+          && data[field].size() <= 200
+          && (
+            data[field].size() == 0
+            || (data[field][0] is map && data[field][data[field].size() - 1] is map)
+          )
+        );
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidEditor(data, email) {
+      return hasOnlyAllowedFields(data, ["email", "role", "note", "addedAt", "addedBy", "joinCode"])
+        && hasRequiredFields(data, ["email", "role", "addedAt", "addedBy"])
+        && data.email is string
+        && data.email == email
+        && isValidEmail(email)
+        && data.role in ["editor", "admin"]
+        && (email != "ssmaroju@gmail.com" || data.role == "admin")
+        && (!("note" in data) || data.note == null || (data.note is string && data.note.size() <= 200))
+        && data.addedAt is string
+        && data.addedAt.size() >= 10
+        && data.addedAt.size() <= 40
+        && data.addedBy is string
+        && data.addedBy.size() >= 1
+        && data.addedBy.size() <= 254
+        && (!("joinCode" in data) || (data.joinCode is string && data.joinCode.size() <= 64));
+    }
+
+    // Self-service join: a verified user who opened the owner's invite link adds
+    // themselves as a plain editor. Only works while /meta/invite exists, and only
+    // with its exact code; the code itself is readable by admins only.
+    function inviteDoc() {
+      return /databases/$(database)/documents/meta/invite;
+    }
+    function isSelfJoin(data, email) {
+      return isVerifiedUser()
+        && userEmail() == email
+        && email != "ssmaroju@gmail.com"
+        && exists(inviteDoc())
+        && get(inviteDoc()).data.active == true
+        && isValidEditor(data, email)
+        && data.role == "editor"
+        && data.addedBy == email
+        && "joinCode" in data
+        && data.joinCode == get(inviteDoc()).data.code;
+    }
+
+    // Ask to edit: a verified user files a request under their own email
+    function isValidRequest(data, email) {
+      return hasOnlyAllowedFields(data, ["email", "name", "note", "at"])
+        && hasRequiredFields(data, ["email", "at"])
+        && data.email == email
+        && isValidEmail(email)
+        && (!("name" in data) || (data.name is string && data.name.size() <= 200))
+        && (!("note" in data) || (data.note is string && data.note.size() <= 300))
+        && data.at is string && data.at.size() >= 10 && data.at.size() <= 40;
+    }
+
+    function isValidInvite(data) {
+      return hasOnlyAllowedFields(data, ["code", "active", "createdAt", "createdBy"])
+        && hasRequiredFields(data, ["code", "active", "createdAt", "createdBy"])
+        && data.code is string && data.code.size() >= 16 && data.code.size() <= 64
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.createdBy is string && data.createdBy.size() <= 254;
+    }
+
+    function isValidPerson(data, personId) {
+      return personId.size() >= 1
+        && personId.size() <= 128
+        && hasOnlyAllowedFields(data, [
+          "v", "name", "given", "family", "knownAs", "sex", "placeholder",
+          "born", "died", "married", "occupation", "story", "accomplishments", "quotes",
+          "anecdotes", "links", "cv", "photo", "origin", "otherParent",
+          "order", "parent", "spouseOf", "deleted",
+          "updatedAt", "updatedBy", "updatedByName", "createdAt", "createdBy"
+        ])
+        && hasRequiredFields(data, ["v", "updatedAt", "updatedBy"])
+        && data.v == 2
+        && data.updatedAt is string
+        && data.updatedAt.size() >= 10
+        && data.updatedAt.size() <= 40
+        && data.updatedBy is string
+        && data.updatedBy.size() >= 1
+        && data.updatedBy.size() <= 254
+        && isValidLangField(data, "name", 300)
+        && isValidLangField(data, "given", 300)
+        && isValidLangField(data, "family", 300)
+        && isValidLangField(data, "knownAs", 300)
+        && isValidLangField(data, "occupation", 500)
+        && isValidLangField(data, "story", 25000)
+        && isValidLangField(data, "cv", 25000)
+        && (!("sex" in data) || data.sex == null || data.sex in ["M", "F"])
+        && (!("placeholder" in data) || data.placeholder == null || data.placeholder is bool)
+        && (!("deleted" in data) || data.deleted == null || data.deleted is bool)
+        && (!("order" in data) || data.order == null || (data.order is number && data.order >= -1000000 && data.order <= 1000000))
+        && isValidNullableString(data, "parent", 128)
+        && isValidNullableString(data, "spouseOf", 128)
+        && isValidNullableString(data, "otherParent", 128)
+        && isValidNullableString(data, "photo", 500)
+        && isValidLifeMapField(data, "born")
+        && isValidLifeMapField(data, "died")
+        && isValidLifeMapField(data, "married")
+        && isValidLifeMapField(data, "origin")
+        && isValidItemListField(data, "accomplishments")
+        && isValidItemListField(data, "quotes")
+        && isValidItemListField(data, "anecdotes")
+        && isValidItemListField(data, "links")
+        && isValidNullableString(data, "updatedByName", 254)
+        && isValidNullableString(data, "createdBy", 254)
+        && isValidNullableString(data, "createdAt", 40);
+    }
+
+    function isValidHistoryEntry(data, entryId) {
+      return entryId.size() >= 1
+        && entryId.size() <= 128
+        && hasOnlyAllowedFields(data, ["pid", "at", "by", "byName", "action", "summary", "name", "before", "after"])
+        && hasRequiredFields(data, ["pid", "at", "by", "action", "summary", "name"])
+        && data.pid is string
+        && data.pid.size() <= 128
+        && data.at is string
+        && data.at.size() >= 10
+        && data.at.size() <= 40
+        && data.by is string
+        && data.by.size() >= 1
+        && data.by.size() <= 254
+        && data.action in ["add", "edit", "import"]
+        && data.summary is string
+        && data.summary.size() <= 500
+        && data.name is string
+        && data.name.size() <= 300
+        && (!("byName" in data) || data.byName == null || (data.byName is string && data.byName.size() <= 200))
+        && (!("before" in data) || data.before == null || (data.before is map && data.before.keys().size() <= 30))
+        && (!("after" in data) || data.after == null || (data.after is map && data.after.keys().size() <= 30));
+    }
+
+    // IMPORTANT: Uses string prefix slicing instead of .matches() regex on dataUrl
+    // because Firestore RE2 regex evaluation fails on strings > 32 KB.
+    function isValidPhoto(data, photoId) {
+      return photoId.size() >= 1
+        && photoId.size() <= 128
+        && hasOnlyAllowedFields(data, ["dataUrl", "mime", "width", "height", "size", "createdAt", "createdBy"])
+        && hasRequiredFields(data, ["dataUrl", "mime", "size", "createdAt", "createdBy"])
+        && data.mime in ["image/jpeg", "image/png", "image/webp"]
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 800000
+        && (
+          (data.mime == "image/jpeg" && data.dataUrl[0:23] == "data:image/jpeg;base64,") ||
+          (data.mime == "image/png" && data.dataUrl[0:22] == "data:image/png;base64,") ||
+          (data.mime == "image/webp" && data.dataUrl[0:23] == "data:image/webp;base64,")
+        )
+        && data.size is int
+        && data.size > 0
+        && data.size <= 600000
+        && (!("width" in data) || (data.width is int && data.width > 0 && data.width <= 4096))
+        && (!("height" in data) || (data.height is int && data.height > 0 && data.height <= 4096))
+        && data.createdAt is string
+        && data.createdAt.size() >= 10
+        && data.createdAt.size() <= 40
+        && data.createdBy is string
+        && data.createdBy.size() >= 1
+        && data.createdBy.size() <= 254;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Privacy-preserving editor allowlist:
+    // - Signed-in verified users can check ONLY their own allowlist doc (`get`) without
+    //   exposing any other family member's email address.
+    // - Only admins can list or manage editor records.
+    // - Bootstrap owner record ("ssmaroju@gmail.com") cannot be deleted or downgraded.
+    match /editors/{email} {
+      allow get: if isAdmin() || (isVerifiedUser() && userEmail() == email);
+      allow list: if isAdmin();
+      allow create: if (isAdmin() && isValidEditor(request.resource.data, email))
+        || isSelfJoin(request.resource.data, email);
+      allow update: if isAdmin() && isValidEditor(request.resource.data, email);
+      allow delete: if isAdmin() && email != "ssmaroju@gmail.com";
+    }
+
+    // Requests to edit: each person sees and withdraws only their own; admins see all
+    match /requests/{email} {
+      allow get: if isAdmin() || (isVerifiedUser() && userEmail() == email);
+      allow list: if isAdmin();
+      allow create, update: if isVerifiedUser() && userEmail() == email && isValidRequest(request.resource.data, email);
+      allow delete: if isAdmin() || (isVerifiedUser() && userEmail() == email);
+    }
+
+    // The owner's invite link code: admins only, never public
+    match /meta/invite {
+      allow get: if isAdmin();
+      allow create, update: if isAdmin() && isValidInvite(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Publicly viewable genealogy records & overrides over data.js;
+    // writable only by approved family editors; hard-deletable only by admins.
+    match /people/{personId} {
+      allow read: if true;
+      allow create: if isEditor() && isValidPerson(request.resource.data, personId);
+      allow update: if isEditor() && isValidPerson(request.resource.data, personId);
+      allow delete: if isAdmin();
+    }
+
+    // Publicly viewable append-only edit history;
+    // editors can append new log entries; only admins can modify or prune entries.
+    match /history/{entryId} {
+      allow read: if true;
+      allow create: if isEditor() && isValidHistoryEntry(request.resource.data, entryId);
+      allow update: if isAdmin() && isValidHistoryEntry(request.resource.data, entryId);
+      allow delete: if isAdmin();
+    }
+
+    // Shrunk portrait photos stored in Firestore (Spark plan):
+    // - Individual photos are publicly readable by ID (`get`) when viewing a person.
+    // - Bulk listing (`list`) is restricted to family editors to prevent anonymous scraping.
+    // - Editors can upload new photos; only admins can overwrite or delete existing photos.
+    match /photos/{photoId} {
+      allow get: if true;
+      allow list: if isEditor();
+      allow create: if isEditor() && isValidPhoto(request.resource.data, photoId);
+      allow update: if isAdmin() && isValidPhoto(request.resource.data, photoId);
+      allow delete: if isAdmin();
+    }
+
+    // Explicit default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

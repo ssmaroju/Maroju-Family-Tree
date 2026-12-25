@@ -1,0 +1,34 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json",
+    "database": "(default)",
+    "location": "nam5"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Maroju Family Tree",
+        "supportEmail": "ssmaroju@gmail.com",
+        "authorizedRedirectUris": [
+          "https://maroju-family-tree-c5788.firebaseapp.com/__/auth/handler",
+          "https://maroju-family-tree.firebaseapp.com/__/auth/handler",
+          "https://maroju-family-tree.web.app/__/auth/handler",
+          "http://localhost:5000",
+          "http://localhost:8000"
+        ]
+      }
+    }
+  },
+  "hosting": {
+    "site": "maroju-family-tree",
+    "public": "app",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "cleanUrls": true
+  }
+}
