@@ -9,7 +9,7 @@ const baseById = new Map(BASE.map(p => [p.id, p]));
 M.base = id => baseById.get(id);
 
 /* fields a person can carry. Text fields may hold one value per language. */
-M.FIELDS = ["name", "given", "family", "knownAs", "sex", "placeholder", "born", "died", "occupation", "story",
+M.FIELDS = ["name", "given", "family", "knownAs", "sex", "placeholder", "born", "died", "married", "occupation", "story",
   "accomplishments", "quotes", "anecdotes", "links", "cv", "photo", "origin", "otherParent", "order", "parent", "spouseOf", "deleted"];
 const META = new Set(["v", "id", "updatedAt", "updatedBy", "createdAt", "createdBy"]);
 

@@ -41,7 +41,7 @@ rules_version = '2';
 //   - order: number | null (optional, -1000000..1000000)
 //   - parent, spouseOf, otherParent: string | null (optional, <= 128 chars)
 //   - photo: string | null (optional, photo reference ID or URL, <= 500 chars)
-//   - born, died: map | null (optional, <= 5 keys; optional `date` must match YYYY, YYYY-MM, or YYYY-MM-DD)
+//   - born, died, married: map | null (optional, <= 5 keys; optional `date` must match YYYY, YYYY-MM, or YYYY-MM-DD)
 //   - origin: map | null (optional, <= 5 keys)
 //   - accomplishments, quotes, anecdotes, links: list<map> | null (optional, <= 200 items)
 //
@@ -170,14 +170,14 @@ service cloud.firestore {
         );
     }
 
-    // Life event / origin map (born, died, origin): absent, null, or bounded map
+    // Life event / origin map (born, died, married, origin): absent, null, or bounded map
     function isValidLifeMapField(data, field) {
       return !(field in data)
         || data[field] == null
         || (
           data[field] is map
           && data[field].keys().size() <= 5
-          && (!("date" in data[field]) || (field != "origin" && isValidCanonicalDate(data[field].date)))
+          && (!("date" in data[field]) || (field in ["born", "died", "married"] && isValidCanonicalDate(data[field].date)))
           && (!("place" in data[field]) || isValidLangText(data[field].place, 300))
           && (!("family" in data[field]) || isValidLangText(data[field].family, 300))
         );
@@ -223,7 +223,7 @@ service cloud.firestore {
         && personId.size() <= 128
         && hasOnlyAllowedFields(data, [
           "v", "name", "given", "family", "knownAs", "sex", "placeholder",
-          "born", "died", "occupation", "story", "accomplishments", "quotes",
+          "born", "died", "married", "occupation", "story", "accomplishments", "quotes",
           "anecdotes", "links", "cv", "photo", "origin", "otherParent",
           "order", "parent", "spouseOf", "deleted",
           "updatedAt", "updatedBy", "updatedByName", "createdAt", "createdBy"
@@ -253,6 +253,7 @@ service cloud.firestore {
         && isValidNullableString(data, "photo", 500)
         && isValidLifeMapField(data, "born")
         && isValidLifeMapField(data, "died")
+        && isValidLifeMapField(data, "married")
         && isValidLifeMapField(data, "origin")
         && isValidItemListField(data, "accomplishments")
         && isValidItemListField(data, "quotes")

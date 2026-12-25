@@ -12,7 +12,7 @@ P.init = (app, node) => {
   A = app; el = node;
   el.addEventListener("keydown", e => { if (e.key === "Escape" && cur.mode !== "closed") { e.stopPropagation(); cur.mode === "edit" ? cancelEdit() : A.select(null); } });
 };
-P.state = () => cur.mode === "closed" ? null : JSON.parse(JSON.stringify({ mode: cur.mode, id: cur.id, kind: cur.kind, of: cur.of, draft: cur.draft, lang: cur.lang, baseAt: cur.baseAt, quick: cur.quick }));
+P.state = () => cur.mode === "closed" ? null : JSON.parse(JSON.stringify({ mode: cur.mode, id: cur.id, kind: cur.kind, of: cur.of, draft: cur.draft, spousesDraft: cur.spousesDraft, lang: cur.lang, baseAt: cur.baseAt, quick: cur.quick }));
 P.restore = snap => { if (snap && snap.mode) { cur = Object.assign({}, snap); render(); } };
 P.isOpen = () => cur.mode !== "closed";
 P.editing = () => cur.mode === "edit";
@@ -34,8 +34,15 @@ P.edit = (id, kind = "edit", of = null) => {
   if (!p) return;
   if (!S.editable()) { flash(S.mode === "connecting" ? "The record is still loading." : (S.backend === "firebase" || S.backend === "github") && !S.signedIn() ? "Sign in first: open Settings, then The record." : "Your access to this page is read-only."); return; }
   const draft = kind === "edit" ? JSON.parse(JSON.stringify(M.editable(p))) : blank(kind, p);
+  const spousesDraft = kind === "edit" && !p.partner && p.spouses.length
+    ? p.spouses.map(s => ({ id: s.id, draft: JSON.parse(JSON.stringify(M.editable(s))) }))
+    : [];
   const doc = kind === "edit" ? S.overrides.get(p.id) : null;
-  cur = { mode: "edit", id: kind === "edit" ? p.id : null, kind, of: kind === "edit" ? null : p.id, draft, lang: U.primary, baseAt: doc ? doc.updatedAt || "" : "", start: JSON.stringify(draft) };
+  cur = {
+    mode: "edit", id: kind === "edit" ? p.id : null, kind, of: kind === "edit" ? null : p.id,
+    draft, spousesDraft, lang: U.primary, baseAt: doc ? doc.updatedAt || "" : "",
+    start: JSON.stringify({ draft, spousesDraft })
+  };
   render(true);
   A.panelOpened();
 };
@@ -46,7 +53,7 @@ function blank(kind, of) {
   if (kind === "child" && of.partner) d.otherParent = of.id;
   return d;
 }
-const dirty = () => cur.mode === "edit" && JSON.stringify(cur.draft) !== cur.start;
+const dirty = () => cur.mode === "edit" && JSON.stringify({ draft: cur.draft, spousesDraft: cur.spousesDraft || [] }) !== cur.start;
 function flash(msg) { A.toast(msg); }
 
 /* ── shell ─────────────────────────────────────────────────────────────── */
@@ -102,14 +109,24 @@ function view(p) {
     rel.append(h("p", {}, `${p.sex === "F" ? "Daughter" : "Son"} of `, link(p.parentP), other ? [" and ", link(other)] : null, "."));
   }
   if (p.spouses.length) rel.append(h("p", {}, "Married ", p.spouses.flatMap((s, i) => [i ? (i === p.spouses.length - 1 ? " and " : ", ") : "", link(s)]), "."));
-  const facts = [["Born", place(p.born)], ["Died", place(p.died)], ["Work", U.Tf(p.occupation, lang)]].filter(f => f[1]);
+  const annivRows = sp
+    ? (place(p.married) ? [[(!p.died && !p.partner.died) ? "Anniversary" : "Married", place(p.married)]] : [])
+    : p.spouses.filter(s => place(s.married)).map(s => [
+        p.spouses.length > 1 ? `Married (${M.given(s, lang)})` : ((!p.died && !s.died) ? "Anniversary" : "Married"),
+        place(s.married)
+      ]);
+  const facts = [["Born", place(p.born)], ...annivRows, ["Died", place(p.died)], ["Work", U.Tf(p.occupation, lang)]].filter(f => f[1]);
   if (facts.length) rel.append(h("dl", { class: "p-facts" }, facts.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])));
   if (rel.childNodes.length) body.append(rel);
 
   const acts = h("div", { class: "p-acts" });
   const tracing = A.state.trace && A.state.trace.id === p.id;
   acts.append(btn(tracing ? "Show everyone" : "Show only this line", () => A.trace(tracing ? null : p.id), tracing ? "on" : "", "trace"));
-  if (S.editable()) acts.append(btn("Edit", () => P.edit(p.id), "", "edit"));
+  if (S.editable()) {
+    acts.append(btn("Edit", () => P.edit(p.id), "", "edit"));
+    if (sp && p.partner) acts.append(btn(`Edit ${M.given(p.partner, lang)}`, () => { A.select(p.partner.id); P.edit(p.partner.id); }, "", "edit"));
+    else if (p.spouses.length === 1) acts.append(btn(`Edit ${M.given(p.spouses[0], lang)}`, () => { A.select(p.spouses[0].id); P.edit(p.spouses[0].id); }, "", "edit"));
+  }
   body.append(acts);
   if (S.editable()) body.append(addRow(p));
   else if ((S.backend === "firebase" || S.backend === "github") && S.ready() && !S.signedIn()) body.append(h("p", { class: "p-add" }, "Family members can add to this page. ", h("button", { type: "button", class: "plink", text: "Sign in", onclick: () => A.openSignIn() })));
@@ -260,7 +277,7 @@ async function restore(p, e) {
 
 /* ── saving one person ─────────────────────────────────────────────────── */
 const describe = (before, after) => {
-  const names = { story: "the story", quotes: "sayings", anecdotes: "memories", accomplishments: "accomplishments", links: "links", cv: "life and work", born: "birth", died: "death", occupation: "work",
+  const names = { story: "the story", quotes: "sayings", anecdotes: "memories", accomplishments: "accomplishments", links: "links", cv: "life and work", born: "birth", died: "death", married: "the anniversary", occupation: "work",
     given: "the name", family: "the family name", knownAs: "the other name", name: "the name", photo: "the photo", origin: "where they came from", sex: "son or daughter", order: "the order", otherParent: "the mother or father" };
   const ch = M.FIELDS.filter(k => !U.same(before[k], after[k]) && names[k]).map(k => names[k]);
   return ch.length ? "changed " + [...new Set(ch)].slice(0, 4).join(", ") : "saved without changes";
@@ -327,18 +344,45 @@ function editor(p) {
       if (dirty()) save(false, nextKind);
       else { cur = { mode: "view", id: p.id }; P.edit(null, nextKind, p.id); }
     };
+    const jumpToPerson = targetId => {
+      if (dirty()) save(false, null, targetId);
+      else { cur = { mode: "view", id: targetId }; A.select(targetId); P.edit(targetId); }
+    };
+    (cur.spousesDraft || []).forEach((spEntry, idx) => {
+      const s = model.get(spEntry.id); if (!s) return;
+      const sd = spEntry.draft;
+      const sRole = s.sex === "F" ? "Wife" : "Husband";
+      const stfield = (label, key, o = {}) => field(label, `f-sp-${idx}-${key}`, U.T(getPath(sd, key), lang), v => setPath(sd, key, U.setT(getPath(sd, key), lang, v)), Object.assign({ lang }, o));
+      const fsSp = fieldset(cur.spousesDraft.length > 1 ? `${sRole} · ${M.name(s, U.primary)}` : `${sRole} & marriage`);
+      const spBox = h("div", { class: "f-spouse-card" },
+        h("div", { class: "pair" },
+          stfield(`${sRole}’s given name`, "given", { autocomplete: "off" }),
+          stfield("Family name", "family", { placeholder: U.Tf(s._family, lang) || "" })),
+        stfield("Also known as", "knownAs", { placeholder: "Nickname (optional)" }),
+        h("div", { class: "pair" },
+          dateField("Anniversary / wedding date", "married.date", sd, { id: `f-sp-${idx}-married.date`, placeholder: "YYYY-MM-DD or YYYY", hint: "YYYY-MM-DD, YYYY-MM, or YYYY" }),
+          stfield("Where married", "married.place")),
+        h("div", { class: "f-spouse-more" },
+          h("button", { type: "button", class: "plink", text: `Open full profile editor for ${M.given(s, lang)} →`, onclick: () => jumpToPerson(s.id) })));
+      fsSp.append(spBox);
+      form.append(fsSp);
+    });
     const kids = p.partner ? M.childrenOfSpouse(model, p) : p.kids;
     const spouses = p.partner ? [p.partner] : p.spouses;
     const summaryBits = [];
-    if (spouses.length) summaryBits.push(`${spouseHeading(p)}: ${spouses.map(s => M.name(s, lang)).join(", ")}`);
+    if (p.partner) summaryBits.push(`${spouseHeading(p)}: ${M.name(p.partner, lang)}`);
+    else if (spouses.length) summaryBits.push(`${spouseHeading(p)}: ${spouses.map(s => M.name(s, lang)).join(", ")}`);
     if (kids.length) summaryBits.push(`Children: ${kids.map(k => M.name(k, lang)).join(", ")}`);
     const fsFam = fieldset("Family members");
+    const famBtns = addItems(Object.assign({}, p, { sex: d.sex || p.sex }), jumpToAdd).map(([label, onclick]) =>
+      h("button", { type: "button", class: "btn small add-rel", onclick }, U.icon("plus"), h("span", { text: label })));
+    if (p.partner) {
+      famBtns.unshift(h("button", { type: "button", class: "btn small add-rel", onclick: () => jumpToPerson(p.partner.id) }, U.icon("edit"), h("span", { text: `Edit ${M.given(p.partner, lang)}` })));
+    }
     fsFam.append(h("div", { class: "f-fam" },
       summaryBits.length ? h("p", { class: "f-fam-now", text: summaryBits.join(" · ") }) : null,
-      h("p", { class: "hint", text: dirty() ? "Add a spouse, child or sibling next — your changes here will be saved automatically first." : "Add a spouse, child or sibling connected to this person:" }),
-      h("div", { class: "p-add-bar" },
-        addItems(Object.assign({}, p, { sex: d.sex || p.sex }), jumpToAdd).map(([label, onclick]) =>
-          h("button", { type: "button", class: "btn small add-rel", onclick }, U.icon("plus"), h("span", { text: label }))))));
+      h("p", { class: "hint", text: dirty() ? "Add or edit a family member next — your changes here will be saved automatically first." : "Add a family member connected to this person:" }),
+      h("div", { class: "p-add-bar" }, famBtns)));
     form.append(fsFam);
   }
 
@@ -346,6 +390,12 @@ function editor(p) {
     const fsO = fieldset("Born into");
     fsO.append(h("div", { class: "pair" }, tfield("Family", "origin.family"), tfield("Village or town", "origin.place")));
     form.append(fsO);
+    const partnerPerson = kind === "spouse" ? of : p.partner;
+    const fsM = fieldset(partnerPerson ? `Marriage with ${M.given(partnerPerson, U.primary)}` : "Marriage");
+    fsM.append(h("div", { class: "pair" },
+      dateField("Anniversary / wedding date", "married.date", d, { placeholder: "YYYY-MM-DD or YYYY", hint: "YYYY-MM-DD, YYYY-MM, or YYYY" }),
+      tfield("Where married", "married.place")));
+    form.append(fsM);
   }
   const fs2 = fieldset("Life");
   fs2.append(h("div", { class: "pair" },
@@ -430,7 +480,7 @@ function field(label, id, value, onInput, o = {}) {
   return h("label", { class: "f", for: id }, h("span", { class: "f-label", text: label }), input, o.hint ? h("span", { class: "hint", text: o.hint }) : null);
 }
 function dateField(label, path, d, o = {}) {
-  const id = `f-${path}`;
+  const id = o.id || `f-${path}`;
   const startRaw = getPath(d, path) || "";
   const startParsed = U.parseDate(startRaw);
   const initial = startParsed.ok && !startParsed.empty ? startParsed.value : startRaw;
@@ -608,14 +658,14 @@ function tidy(d) {
       const rows = v.map(item => { const r = {}; for (const [ik, iv] of Object.entries(item)) { const t = typeof iv === "string" && ik !== "url" && ik !== "year" && ik !== "lang" ? U.packT(iv) : (typeof iv === "object" ? U.packT(iv) : iv); if (t !== undefined && t !== "") r[ik] = t; } return r; })
         .filter(r => U.hasT(r.text) || U.hasT(r.title) || r.url);
       if (rows.length) out[k] = rows;
-    } else if (typeof v === "object" && k !== "born" && k !== "died" && k !== "origin") { const t = U.packT(v); if (t !== undefined) out[k] = t; }
+    } else if (typeof v === "object" && k !== "born" && k !== "died" && k !== "married" && k !== "origin") { const t = U.packT(v); if (t !== undefined) out[k] = t; }
     else if (typeof v === "object") { const o = {}; for (const [ik, iv] of Object.entries(v)) { const t = ik === "date" ? (String(iv || "").trim() || undefined) : U.packT(iv); if (t !== undefined) o[ik] = t; } if (Object.keys(o).length) out[k] = o; }
     else if (typeof v === "string") { const t = v.trim(); if (t) out[k] = t; }
     else out[k] = v;
   }
   return out;
 }
-async function save(force, nextKind) {
+async function save(force, nextKind, jumpTargetId) {
   const err = body.querySelector("#f-err");
   const say = m => { if (err) err.textContent = m; };
   const kind = cur.kind, model = A.model;
@@ -643,6 +693,48 @@ async function save(force, nextKind) {
     if (f) { f.classList.add("date-invalid"); f.focus(); }
     return;
   }
+  const mParsed = U.parseDate(rec.married && rec.married.date);
+  if (!mParsed.ok) {
+    say(`Anniversary: ${mParsed.error}`);
+    const f = body.querySelector('[id="f-married.date"]');
+    if (f) { f.classList.add("date-invalid"); f.focus(); }
+    return;
+  }
+  if (!mParsed.empty) { rec.married.date = mParsed.value; setPath(cur.draft, "married.date", mParsed.value); }
+  if (!bParsed.empty && !mParsed.empty && bParsed.min > mParsed.max) {
+    say("Anniversary / wedding date cannot be earlier than Born date.");
+    const f = body.querySelector('[id="f-married.date"]');
+    if (f) { f.classList.add("date-invalid"); f.focus(); }
+    return;
+  }
+
+  const spouseUpdates = [];
+  if (kind === "edit" && Array.isArray(cur.spousesDraft)) {
+    for (let i = 0; i < cur.spousesDraft.length; i++) {
+      const spEntry = cur.spousesDraft[i];
+      const s = model.get(spEntry.id);
+      if (!s) continue;
+      const sRec = tidy(spEntry.draft);
+      if (!U.hasT(sRec.given) && !U.hasT(sRec.name)) {
+        say(`${s.sex === "F" ? "Wife" : "Husband"}’s given name cannot be empty.`);
+        const f = body.querySelector(`[id="f-sp-${i}-given"]`);
+        if (f) f.focus();
+        return;
+      }
+      const smParsed = U.parseDate(sRec.married && sRec.married.date);
+      if (!smParsed.ok) {
+        say(`Anniversary: ${smParsed.error}`);
+        const f = body.querySelector(`[id="f-sp-${i}-married.date"]`);
+        if (f) { f.classList.add("date-invalid"); f.focus(); }
+        return;
+      }
+      if (!smParsed.empty) { sRec.married.date = smParsed.value; setPath(spEntry.draft, "married.date", smParsed.value); }
+      if (s.name && U.same(sRec.name, s.name) && !U.same(sRec.given, s.given)) delete sRec.name;
+      const sNext = Object.assign({}, sRec, { parent: s.parent, spouseOf: s.spouseOf, order: s.order });
+      if (!U.same(M.editable(s), sNext)) spouseUpdates.push([s, sNext]);
+    }
+  }
+
   for (const l of rec.links || []) if (!U.safeUrl(l.url)) { say(`“${l.url}” is not a web address that can open from here. It should start with https://`); return; }
   (rec.links || []).forEach(l => { l.url = U.safeUrl(l.url); });
   if (kind === "edit" && cur.warn && !force) { say("Someone else saved this person while you were editing."); return; }
@@ -653,7 +745,20 @@ async function save(force, nextKind) {
       if (p.placeholder && U.hasT(rec.given)) { delete rec.placeholder; if (U.same(rec.name, p.name)) delete rec.name; }
       const next = Object.assign({}, rec, { parent: p.parent, spouseOf: p.spouseOf, order: p.order });
       if (p.placeholder && !U.hasT(rec.given)) next.placeholder = true;
-      await S.batch(() => commitEdit(p, next));
+      const selfChanged = !U.same(M.editable(p), next);
+      if (selfChanged || spouseUpdates.length) {
+        await S.batch(async () => {
+          if (selfChanged || !spouseUpdates.length) await commitEdit(p, next);
+          for (const [s, sNext] of spouseUpdates) await commitEdit(s, sNext);
+        });
+      }
+      if (jumpTargetId) {
+        A.toast("Saved.");
+        cur = { mode: "view", id: jumpTargetId };
+        A.select(jumpTargetId);
+        P.edit(jumpTargetId);
+        return;
+      }
       if (nextKind) {
         A.toast("Saved.");
         cur = { mode: "view", id: p.id };

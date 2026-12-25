@@ -290,6 +290,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 .f-fam .hint { margin-top: 0; }
 .f-fam .p-add-bar { margin-top: 10px; }
 .f-fam-now { margin: 0 0 6px; font: 500 15.5px/1.4 var(--serif); color: var(--ink); }
+.f-spouse-card {
+  padding: 14px 14px 12px; border-radius: 11px;
+  background: color-mix(in oklch, var(--wash) 45%, var(--sheet));
+  border: 1px solid var(--rule);
+}
+.f-spouse-more { margin-top: 2px; font-size: 14.5px; color: var(--accent-text); }
 .p-record { font-size: 14.5px; color: var(--muted); }
 .p-stamp { margin: 0 0 6px; }
 .p-hist { list-style: none; margin: 0; padding: 0; }
