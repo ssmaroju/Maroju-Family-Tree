@@ -30,13 +30,13 @@ window.TREE_CONFIG = {
 
   /* What a first-time viewer sees. */
   defaults: {
-    theme: "pasupu",       // a key of `themes` below
-    view: "tree",          // tree, fan or list (narrow screens open on list)
+    theme: "heritage",     // a key of `themes` below ("heritage", "neeli", "ledger", "kagitham")
+    view: "list",          // list (Register), tree or fan
     lines: "branch",       // a key of `lines` below
     names: "en",           // a language code, or "both"
     spouses: true,         // show husbands and wives beside each person
     lifespans: true,       // show years of birth and death where known
-    lineColours: false,    // colour each family line in the tree
+    lineColours: true,     // colour each family line in the tree and register
     textSize: 1            // 1 to 1.3
   },
 
@@ -58,41 +58,41 @@ window.TREE_CONFIG = {
        field   text inputs                           houses  one colour per family line
        paperRules / margin   optional ledger ruling (see "ledger")                        */
   themes: {
-    pasupu: {
-      name: "Turmeric",
-      note: "Turmeric paper, black ink, kumkum red for the line you trace.",
+    heritage: {
+      name: "Heritage",
+      note: "Warm parchment paper, sepia ink, earthy family branches, and madder red for the line.",
       light: {
-        ground: "oklch(0.885 0.092 87)", sheet: "oklch(0.985 0.010 92)", field: "oklch(0.995 0.006 92)",
-        ink: "oklch(0.25 0.03 60)", muted: "oklch(0.42 0.04 64)", faint: "oklch(0.56 0.05 70)",
-        line: "oklch(0.30 0.035 60)", rule: "oklch(0.30 0.035 60 / 0.18)",
-        accent: "oklch(0.54 0.20 29)", accentText: "oklch(0.47 0.18 28)", wash: "oklch(0.84 0.10 84)",
-        houses: ["oklch(0.40 0.09 150)", "oklch(0.40 0.11 262)", "oklch(0.44 0.08 55)", "oklch(0.42 0.09 320)", "oklch(0.45 0.08 205)"]
+        ground: "oklch(0.968 0.016 85)", sheet: "oklch(0.988 0.008 86)", field: "oklch(0.995 0.005 86)",
+        ink: "oklch(0.255 0.028 56)", muted: "oklch(0.49 0.036 68)", faint: "oklch(0.60 0.035 72)",
+        line: "oklch(0.40 0.055 64)", rule: "oklch(0.35 0.04 60 / 0.16)",
+        accent: "oklch(0.51 0.145 22)", accentText: "oklch(0.47 0.14 22)", wash: "oklch(0.930 0.024 84)",
+        houses: ["#6B4F2A", "#3F6B5A", "#8C4A3B", "#4F5D8A", "#8A7A2A"]
       },
       dark: {
-        ground: "oklch(0.215 0.022 70)", sheet: "oklch(0.255 0.022 70)", field: "oklch(0.19 0.02 70)",
-        ink: "oklch(0.93 0.04 88)", muted: "oklch(0.77 0.05 85)", faint: "oklch(0.62 0.045 80)",
-        line: "oklch(0.86 0.085 88)", rule: "oklch(0.86 0.085 88 / 0.16)",
-        accent: "oklch(0.70 0.17 36)", accentText: "oklch(0.76 0.15 38)", wash: "oklch(0.29 0.03 75)",
-        houses: ["oklch(0.78 0.10 150)", "oklch(0.78 0.09 262)", "oklch(0.80 0.08 60)", "oklch(0.78 0.09 320)", "oklch(0.80 0.08 205)"]
+        ground: "oklch(0.21 0.022 60)", sheet: "oklch(0.25 0.022 60)", field: "oklch(0.18 0.02 60)",
+        ink: "oklch(0.925 0.028 80)", muted: "oklch(0.75 0.035 76)", faint: "oklch(0.61 0.032 74)",
+        line: "oklch(0.76 0.085 75)", rule: "oklch(0.88 0.04 78 / 0.16)",
+        accent: "oklch(0.71 0.14 20)", accentText: "oklch(0.76 0.13 22)", wash: "oklch(0.29 0.026 60)",
+        houses: ["#D2A86A", "#7FBFA3", "#E29A86", "#9DB0E6", "#D9CC6C"]
       }
     },
 
-    kagitham: {
-      name: "Paper",
-      note: "White paper and black ink. The plainest to print or photocopy.",
+    neeli: {
+      name: "Indigo",
+      note: "Indigo-dyed cotton: indigo ink on warm cotton paper, madder red for the line.",
       light: {
-        ground: "oklch(0.975 0.004 95)", sheet: "oklch(0.995 0.003 95)", field: "oklch(0.998 0.002 95)",
-        ink: "oklch(0.20 0.01 70)", muted: "oklch(0.44 0.01 70)", faint: "oklch(0.60 0.01 70)",
-        line: "oklch(0.24 0.01 70)", rule: "oklch(0.24 0.01 70 / 0.14)",
-        accent: "oklch(0.55 0.20 29)", accentText: "oklch(0.50 0.19 28)", wash: "oklch(0.93 0.006 95)",
-        houses: ["oklch(0.42 0.08 150)", "oklch(0.42 0.10 262)", "oklch(0.45 0.08 55)", "oklch(0.43 0.09 320)", "oklch(0.46 0.08 205)"]
+        ground: "oklch(0.970 0.012 85)", sheet: "oklch(0.990 0.006 85)", field: "oklch(0.995 0.004 85)",
+        ink: "oklch(0.32 0.09 266)", muted: "oklch(0.46 0.06 266)", faint: "oklch(0.60 0.04 266)",
+        line: "oklch(0.35 0.09 266)", rule: "oklch(0.35 0.09 266 / 0.16)",
+        accent: "oklch(0.56 0.17 32)", accentText: "oklch(0.50 0.16 30)", wash: "oklch(0.93 0.02 85)",
+        houses: ["oklch(0.44 0.09 150)", "oklch(0.32 0.10 266)", "oklch(0.47 0.08 55)", "oklch(0.44 0.09 320)", "oklch(0.47 0.08 205)"]
       },
       dark: {
-        ground: "oklch(0.19 0.006 70)", sheet: "oklch(0.23 0.006 70)", field: "oklch(0.17 0.006 70)",
-        ink: "oklch(0.94 0.006 90)", muted: "oklch(0.76 0.008 90)", faint: "oklch(0.60 0.008 90)",
-        line: "oklch(0.88 0.006 90)", rule: "oklch(0.88 0.006 90 / 0.15)",
-        accent: "oklch(0.70 0.16 32)", accentText: "oklch(0.75 0.14 34)", wash: "oklch(0.26 0.006 70)",
-        houses: ["oklch(0.78 0.09 150)", "oklch(0.78 0.08 262)", "oklch(0.80 0.07 60)", "oklch(0.78 0.08 320)", "oklch(0.80 0.07 205)"]
+        ground: "oklch(0.30 0.075 268)", sheet: "oklch(0.34 0.07 268)", field: "oklch(0.27 0.07 268)",
+        ink: "oklch(0.95 0.015 85)", muted: "oklch(0.82 0.03 260)", faint: "oklch(0.68 0.04 262)",
+        line: "oklch(0.92 0.02 85)", rule: "oklch(0.92 0.02 85 / 0.16)",
+        accent: "oklch(0.76 0.14 45)", accentText: "oklch(0.80 0.12 48)", wash: "oklch(0.35 0.08 268)",
+        houses: ["oklch(0.82 0.09 150)", "oklch(0.86 0.05 85)", "oklch(0.84 0.08 60)", "oklch(0.82 0.08 330)", "oklch(0.84 0.07 205)"]
       }
     },
 
@@ -117,22 +117,22 @@ window.TREE_CONFIG = {
       }
     },
 
-    neeli: {
-      name: "Indigo",
-      note: "Indigo-dyed cotton: cotton-white ink on blue, madder red for the line.",
+    kagitham: {
+      name: "Paper",
+      note: "White paper and black ink. The plainest to print or photocopy.",
       light: {
-        ground: "oklch(0.970 0.012 85)", sheet: "oklch(0.990 0.006 85)", field: "oklch(0.995 0.004 85)",
-        ink: "oklch(0.32 0.09 266)", muted: "oklch(0.46 0.06 266)", faint: "oklch(0.60 0.04 266)",
-        line: "oklch(0.35 0.09 266)", rule: "oklch(0.35 0.09 266 / 0.16)",
-        accent: "oklch(0.56 0.17 32)", accentText: "oklch(0.50 0.16 30)", wash: "oklch(0.93 0.02 85)",
-        houses: ["oklch(0.44 0.09 150)", "oklch(0.32 0.10 266)", "oklch(0.47 0.08 55)", "oklch(0.44 0.09 320)", "oklch(0.47 0.08 205)"]
+        ground: "oklch(0.975 0.004 95)", sheet: "oklch(0.995 0.003 95)", field: "oklch(0.998 0.002 95)",
+        ink: "oklch(0.20 0.01 70)", muted: "oklch(0.44 0.01 70)", faint: "oklch(0.60 0.01 70)",
+        line: "oklch(0.24 0.01 70)", rule: "oklch(0.24 0.01 70 / 0.14)",
+        accent: "oklch(0.55 0.20 29)", accentText: "oklch(0.50 0.19 28)", wash: "oklch(0.93 0.006 95)",
+        houses: ["oklch(0.42 0.08 150)", "oklch(0.42 0.10 262)", "oklch(0.45 0.08 55)", "oklch(0.43 0.09 320)", "oklch(0.46 0.08 205)"]
       },
       dark: {
-        ground: "oklch(0.30 0.075 268)", sheet: "oklch(0.34 0.07 268)", field: "oklch(0.27 0.07 268)",
-        ink: "oklch(0.95 0.015 85)", muted: "oklch(0.82 0.03 260)", faint: "oklch(0.68 0.04 262)",
-        line: "oklch(0.92 0.02 85)", rule: "oklch(0.92 0.02 85 / 0.16)",
-        accent: "oklch(0.76 0.14 45)", accentText: "oklch(0.80 0.12 48)", wash: "oklch(0.35 0.08 268)",
-        houses: ["oklch(0.82 0.09 150)", "oklch(0.86 0.05 85)", "oklch(0.84 0.08 60)", "oklch(0.82 0.08 330)", "oklch(0.84 0.07 205)"]
+        ground: "oklch(0.19 0.006 70)", sheet: "oklch(0.23 0.006 70)", field: "oklch(0.17 0.006 70)",
+        ink: "oklch(0.94 0.006 90)", muted: "oklch(0.76 0.008 90)", faint: "oklch(0.60 0.008 90)",
+        line: "oklch(0.88 0.006 90)", rule: "oklch(0.88 0.006 90 / 0.15)",
+        accent: "oklch(0.70 0.16 32)", accentText: "oklch(0.75 0.14 34)", wash: "oklch(0.26 0.006 70)",
+        houses: ["oklch(0.78 0.09 150)", "oklch(0.78 0.08 262)", "oklch(0.80 0.07 60)", "oklch(0.78 0.08 320)", "oklch(0.80 0.07 205)"]
       }
     }
   },

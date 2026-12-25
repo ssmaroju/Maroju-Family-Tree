@@ -4,7 +4,7 @@
 "use strict";
 const FT = window.FT, U = FT.util, C = window.TREE_CONFIG, M = FT.model, S = FT.store, V = FT.views, L = FT.layout, P = FT.panel, PR = FT.print;
 const h = U.h, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const SKEY = "maroju-tree/v2/settings";
+const SKEY = "maroju-tree/v3/settings";
 const VIEWS = ["tree", "fan", "list"];
 const SIZES = [[1, "Normal"], [1.15, "Larger"], [1.3, "Largest"]];
 
