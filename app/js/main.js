@@ -78,10 +78,8 @@ function applyEmblem() {
     el.title = `Family symbol: ${glyph} (click to switch to ${other})`;
     el.setAttribute("aria-label", `Family symbol: ${glyph} (click to switch to ${other})`);
   }
-  const t = C.themes[app.settings.theme] || C.themes[C.defaults.theme];
-  const v = isDark() ? t.dark : t.light;
-  const band = U.css(isDark() ? v.accent : v.accentText);
-  const onBand = U.css(isDark() ? v.ground : v.sheet);
+  const band = U.css((C.family && C.family.faviconColor) || "#1E4D8C");
+  const onBand = "#FDF8EE";
   try {
     const c = document.createElement("canvas"); c.width = 64; c.height = 64;
     const g = c.getContext("2d");

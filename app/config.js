@@ -18,6 +18,7 @@ window.TREE_CONFIG = {
     title:   { en: "Maroju family tree", te: "మారోజు వంశ వృక్షం" },
     surname: { en: "Maroju", te: "మారోజు" },
     symbol:  { te: "మా", en: "M" },  // header seal & browser tab favicon
+    faviconColor: "#1E4D8C",         // blue background for the browser tab favicon
     intro:   { en: "The descendants of Somanna of Regulavalasa, physician and philanthropist, as Maroju Suryanarayana told it to the family." },
     narrator: "r.1.0.0.0.3"          // the person credited as the source; an id from data.js
   },

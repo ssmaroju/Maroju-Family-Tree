@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="#993333"/>
-  <rect x="6.5" y="6.5" width="51" height="51" rx="11.5" fill="none" stroke="#FDF8EE" stroke-opacity="0.42" stroke-width="1.6"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#1E4D8C"/>
+  <rect x="6.5" y="6.5" width="51" height="51" rx="11.5" fill="none" stroke="#FDF8EE" stroke-opacity="0.45" stroke-width="1.6"/>
   <text x="32" y="42" text-anchor="middle" fill="#FDF8EE" font-family="'Noto Serif Telugu','Kohinoor Telugu','Telugu Sangam MN','Nirmala UI',Georgia,serif" font-weight="700" font-size="29">మా</text>
 </svg>
